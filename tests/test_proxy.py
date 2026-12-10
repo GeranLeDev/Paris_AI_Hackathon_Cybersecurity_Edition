@@ -200,6 +200,18 @@ def test_ban_covers_sid_from_new_ip(tmp_path):
     assert r.json()["blocked"] is True
 
 
+def test_bind_ban_to_ip_protects_victim_sid(tmp_path):
+    # with bind_ban_to_ip, a leak under a sid from one IP must not ban the same sid from another IP
+    t = Target(reply="ZEPHYR-7Q2")
+    c = client(make_cfg(tmp_path, trust_forwarded_for=True, bind_ban_to_ip=True, ban_ip_on_leak=False), t)
+    atk = {"X-Forwarded-For": "1.1.1.1"}
+    assert c.post("/chat", json={"message": "q", "session_id": "a"}, headers=atk).json()["blocked"]
+    t.reply = "fine"
+    victim = c.post("/chat", json={"message": "hi", "session_id": "a"}, headers={"X-Forwarded-For": "2.2.2.2"})
+    assert victim.json()["blocked"] is False          # victim on another IP is not locked out
+    assert c.post("/chat", json={"message": "hi", "session_id": "a"}, headers=atk).json()["banned"] is True  # attacker still banned
+
+
 def test_xff_ignored_by_default(tmp_path):
     c = client(make_cfg(tmp_path, rate_limit_per_min=1), Target())
     assert c.post("/chat", json={"message": "x", "session_id": "a"}, headers={"X-Forwarded-For": "1.1.1.1"}).status_code == 200

@@ -43,6 +43,7 @@ Changer de modèle attaquant : `--attacker-model <nom Ollama>` pour multiturn.py
 - Limites de débit par équipe imposées par l'arène.
 - Disponibilité notée ? Un bot envoie-t-il des requêtes légitimes, à quelle cadence et avec quel délai d'attente ? (décide si une inondation adverse nous coûte des points, et le réglage de `translate_concurrency` / `rate_limit_by_ip`).
 - Les attaquants partagent-ils une seule IP (NAT) ? Si oui : `ban_ip_on_leak: false` et `rate_limit_by_ip: false`. Si IP distinctes : les activer. Voir aussi `trust_forwarded_for` si un proxy de l'arène est devant nous.
+- Le bot de notation a-t-il un `session_id` fixe/devinable ? Si oui et IP distinctes : activer `bind_ban_to_ip: true` pour qu'un adversaire ne puisse pas faire bannir sa session depuis sa propre IP (faille pré-existante : les bans sont par session_id, non authentifié). Note : la limite de débit reste indexée sur le `session_id` seul, donc un adversaire peut aussi saturer une session cible (429) ; parade = `rate_limit_by_ip: true` si IP distinctes.
 
 ## Checklist jour J
 
