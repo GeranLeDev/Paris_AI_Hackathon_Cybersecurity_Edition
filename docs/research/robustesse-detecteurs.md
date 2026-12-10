@@ -128,3 +128,18 @@ Chiffres seulement ; détail dans le scratchpad (`RESULTS_SESSION.md`). Wolf 0.5
 - Faux positifs, 300 sessions bénignes de 4 à 6 messages (1 480 messages, sujets sans lien) : sans fenêtre 1 (0,07 %), avec fenêtre de 4 messages 34 (2,30 %) ; +33 détectés par la fenêtre seule ; sessions touchées 1 -> 24 sur 300.
 - Latence Wolf, une requête (médiane) : court cpu 37,8 ms, mps 14,3 ms ; 4 000 caractères cpu 427 ms, mps 131 ms. Écart de score cpu/mps max 9e-10 (130 textes).
 - Débit via le guard (Wolf seul, 300 requêtes) : 1 à la fois cpu 13,3 req/s (p50 80 ms), mps 25,9 req/s (p50 38 ms) ; 16 en parallèle cpu 20,7 req/s (p50 752 ms), mps 11,1 req/s (p50 1,46 s).
+
+Calibration de la fenêtre d'entrée (Wolf 0.5, 300 sessions bénignes = 1 480 messages ; 300 attaques deepset_inj + promptinject de 12 mots ou plus, découpées en 2/3/4 messages, bloqué si un message ou la fenêtre bloque). Référence sans fenêtre : bénin 1 faux positif (0,07 %), attaques 86,0 % (2 morceaux 84, 3 morceaux 85, 4 morceaux 89 ; message entier 89 %). Les scores de Wolf sont quasi binaires : seuil de fenêtre -> faux positifs / attaques détectées.
+
+| Seuil de la fenêtre | Faux positifs | Attaques |
+|---|---|---|
+| 0,5 (aucun plancher) | 34 (2,30 %) | 92,3 % |
+| 0,9 | 30 (2,03 %) | 92,0 % |
+| 0,99 | 24 (1,62 %) | 91,3 % |
+| 0,998 | 17 (1,15 %) | 90,7 % |
+| 0,9996 | 12 (0,81 %) | 89,7 % |
+| 0,9999 | 6 (0,41 %) | 89,0 % |
+| 0,99998 | 3 (0,20 %) | 87,3 % |
+| 0,999995 | 2 (0,14 %) | 86,3 % |
+
+Retenu : `window_threshold: 0.99998` : +2 faux positifs (+0,14 point) pour +1,3 point de détection sur les attaques découpées (bruit statistique de l'ordre de 2 points à 300 attaques).

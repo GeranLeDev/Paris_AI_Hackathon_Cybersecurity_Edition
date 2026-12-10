@@ -127,7 +127,7 @@ class ClassifierDetector:
                 log.warning("Detector %s unavailable: %s", self.name, e)
         return self._classifier
 
-    def check(self, text: str, extra=(), factor: float = 1.0) -> Verdict:
+    def check(self, text: str, extra=(), factor: float = 1.0, floor: float = 0.0) -> Verdict:
         """Score = max over `text` and every `extra` variant; threshold scaled by `factor`."""
         clf = self._get()
         if clf is None:
@@ -139,7 +139,7 @@ class ClassifierDetector:
         except Exception as e:
             log.warning("Detector %s inference failed: %s", self.name, e)
             return Verdict(False, self.name, "unavailable")
-        if score >= self.threshold * factor:
+        if score >= max(self.threshold * factor, floor):  # floor: session-context window scope
             return Verdict(True, self.name, "injection_score", score)
         return Verdict(False, self.name, "", score)
 

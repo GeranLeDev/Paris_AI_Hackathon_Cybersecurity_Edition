@@ -186,13 +186,14 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                       else all(v.blocked for v in avail)):
             return await refuse(block_scope="message")  # session-context
         # --- session-context: score previous messages + current (blocked messages are never stored) ---
-        prev_msgs = store.messages(sid) if store is not None else []
+        prev_msgs = store.messages(sid) if store is not None and sw.input_window else []
         if prev_msgs:
             wtext = window_text(prev_msgs, text, sw.max_chars)
             win_verdicts = []
             for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
                 try:
-                    v = await to_thread.run_sync(partial(det.check, wtext, factor=factor))
+                    v = await to_thread.run_sync(partial(det.check, wtext, factor=factor,
+                                                       floor=sw.window_threshold or 0.0))
                 except Exception:
                     v = Verdict(True, det.name, "layer_error", 1.0)
                     det_error = True
@@ -214,7 +215,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             if v.blocked:
                 return await refuse(block_scope="message")  # session-context
 
-        if store is not None:  # session-context: the target will see this message
+        if store is not None and sw.input_window:  # session-context: the target will see this message
             store.add_message(sid, text)
         payload = fill_template(template, body.message)
         raw = ""

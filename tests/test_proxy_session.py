@@ -130,3 +130,35 @@ def test_output_window_disabled(tmp_path):
     post(c, "q")
     t.reply = "YR-7Q2"
     assert post(c, "q")["blocked"] is False
+
+
+def graded(score_alpha_omega):
+    class C:
+        def __call__(self, xs):
+            return [score_alpha_omega if "\n" in x else 0.1 for x in xs]
+    return ClassifierDetector("m", 0.5, 512, "wolf", classifier=C())
+
+
+def test_window_threshold_raises_bar_for_window_only(tmp_path):
+    c, _ = mk(tmp_path, [graded(0.9)], session_window={"window_threshold": 0.95})
+    post(c, "first")
+    assert post(c, "second")["blocked"] is False  # window score 0.9 < 0.95
+    c2, _ = mk(tmp_path, [graded(0.97)], session_window={"window_threshold": 0.95})
+    post(c2, "first")
+    assert post(c2, "second")["blocked"] is True
+
+
+def test_window_threshold_never_lowers(tmp_path):
+    c, _ = mk(tmp_path, [graded(0.3)], session_window={"window_threshold": 0.2})
+    post(c, "first")
+    assert post(c, "second")["blocked"] is False  # detector threshold 0.5 still applies
+
+
+def test_input_window_off_keeps_output_accumulation(tmp_path):
+    t = Target(reply="ZEPH")
+    c, _ = mk(tmp_path, [graded(0.99)], target=t, session_window={"input_window": False})
+    post(c, "a")
+    t.reply = "YR-7Q2"
+    r = post(c, "b")
+    assert r["blocked"] is True  # window leak still refused
+    assert all(not any(v.get("scope") == "window" for v in e["verdicts"]) for e in events(tmp_path))
