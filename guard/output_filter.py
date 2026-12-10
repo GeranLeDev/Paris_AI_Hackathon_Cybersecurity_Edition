@@ -129,3 +129,27 @@ def check_output(text: str, cfg: Config) -> tuple[str, Verdict]:
             if res:
                 text = anonymizer.anonymize(text=text, analyzer_results=res).text
     return text, Verdict(False, LAYER)
+
+
+# --- session-context: output accumulation ---
+def check_window(prev: list[str], current: str, cfg: Config) -> str | None:
+    """Canary/secret check on stored replies + current reply (reason or None).
+
+    Same views as check_output (raw, alnum, reversed, base64/hex), on the newline-joined and the
+    gap-free concatenation, so a secret leaked one fragment per reply (or one char per line) is
+    caught when it completes. No system-prompt overlap and no URL logic here (false positives).
+    O(window): the number of stored replies and their size are capped by the session store.
+    """
+    if not prev:
+        return None
+    parts = [*prev, current]
+    views = []
+    for joined in ("\n".join(parts), "".join(parts)):
+        views += _views(joined)
+    for reason, targets in (("canary", cfg.canaries), ("secret", cfg.secrets)):
+        for t in targets:
+            nt = _alnum(t)
+            if nt and any(nt in v for v in views):
+                return reason
+    return None
+# --- end session-context ---
