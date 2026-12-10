@@ -84,3 +84,15 @@ def test_detector_spec_validation(ds):
         _cfg(detectors=ds)
     # disabled specs are validated too
     assert _cfg(detectors=[{"name": "a", "model": "m", "threshold": 1}]).detectors[0].threshold == 1
+
+
+def test_output_judge_defaults():
+    from guard.config import Config
+    c = Config(target_url="http://x", request_template={}, response_path="a")
+    o = c.output_judge
+    assert (o.enabled, o.backend, o.model, o.fail_closed, o.timeout_s, o.hint) == (
+        False, "ollama", None, True, 5.0, "")
+    assert o.model_name() == "llama3.2:3b"
+    c2 = Config(target_url="http://x", request_template={}, response_path="a",
+                output_judge={"backend": "anthropic"})
+    assert c2.output_judge.model_name() == "claude-haiku-5-5"

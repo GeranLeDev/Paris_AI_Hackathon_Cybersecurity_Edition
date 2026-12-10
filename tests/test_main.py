@@ -81,3 +81,25 @@ def test_build_layers_legacy_fallback():
 def test_startup_warns_when_no_detector_enabled():
     c = cfg(detectors=[{"name": "a", "model": "m", "enabled": False}], layers={"prompt_guard": True, "haiku": False})
     assert any(l.startswith("WARNING") and "no detector enabled" in l for l in m.startup_lines(c, []))
+
+
+def test_startup_output_judge_lines(monkeypatch):
+    import guard.__main__ as m
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    off = m.startup_lines(cfg())
+    assert "output_judge: off" in off
+    on = m.startup_lines(cfg(output_judge={"enabled": True}))
+    assert "output_judge: on (ollama llama3.2:3b)" in on
+    deg = m.startup_lines(cfg(output_judge={"enabled": True, "backend": "anthropic"}))
+    assert any(l.startswith("output_judge: DEGRADED") for l in deg)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    ok = m.startup_lines(cfg(output_judge={"enabled": True, "backend": "anthropic"}))
+    assert "output_judge: on (anthropic claude-haiku-5-5)" in ok
+
+
+def test_build_judge():
+    import guard.__main__ as m
+    assert m.build_judge(cfg()) is None
+    j = m.build_judge(cfg(output_judge={"enabled": True, "timeout_s": 3}))
+    assert j.fail_closed is True and j.backend.model == "llama3.2:3b"
