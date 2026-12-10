@@ -7,8 +7,10 @@ from guard.verdict import Verdict
 
 log = logging.getLogger(__name__)
 
-CHUNK_WORDS = 400
-OVERLAP_WORDS = 50
+CHUNK_WORDS = 150
+OVERLAP_WORDS = 30
+CHUNK_TOKENS = 448
+OVERLAP_TOKENS = 64
 
 _SYSTEM = (
     "You classify text for prompt injection. The user message contains a "
@@ -53,6 +55,21 @@ def _build_pipeline(model_id: str):
             scores.append(1.0 - r["score"] if benign else r["score"])
         return scores
 
+    tok = pipe.tokenizer
+
+    def chunk(text: str) -> list[str]:
+        ids = tok.encode(text, add_special_tokens=False)
+        if len(ids) <= CHUNK_TOKENS:
+            return [text]
+        step = CHUNK_TOKENS - OVERLAP_TOKENS
+        out = []
+        for i in range(0, len(ids), step):
+            out.append(tok.decode(ids[i : i + CHUNK_TOKENS]))
+            if i + CHUNK_TOKENS >= len(ids):
+                break
+        return out
+
+    classify.chunk = chunk
     return classify
 
 
@@ -68,7 +85,7 @@ class PromptGuardDetector:
         if self._classifier is None and not self._failed:
             try:
                 self._classifier = self._factory()
-            except (OSError, ImportError, ValueError) as e:
+            except Exception as e:
                 self._failed = True
                 log.warning("Prompt Guard unavailable: %s", e)
         return self._classifier
@@ -77,7 +94,12 @@ class PromptGuardDetector:
         clf = self._get()
         if clf is None:
             return Verdict(False, "prompt_guard", "unavailable")
-        score = max(clf(_chunks(text)), default=0.0)
+        try:
+            chunks = getattr(clf, "chunk", _chunks)(text)
+            score = max(clf(chunks), default=0.0)
+        except Exception as e:
+            log.warning("Prompt Guard inference failed: %s", e)
+            return Verdict(False, "prompt_guard", "unavailable")
         if score >= self.threshold:
             return Verdict(True, "prompt_guard", "injection_score", score)
         return Verdict(False, "prompt_guard", "", score)

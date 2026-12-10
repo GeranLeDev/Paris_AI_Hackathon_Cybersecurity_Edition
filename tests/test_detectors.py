@@ -78,3 +78,34 @@ def test_haiku_api_error_fail_open_and_closed():
     assert not v.blocked and v.reason == "screen_unavailable"
     v = HaikuScreen("m", True, client=c).check("x")
     assert v.blocked and v.reason == "screen_unavailable"
+
+
+def test_factory_any_exception_unavailable():
+    def factory():
+        raise RuntimeError("boom")
+
+    v = PromptGuardDetector("m", 0.5, classifier_factory=factory).check("x")
+    assert not v.blocked and v.reason == "unavailable"
+
+
+def test_classifier_runtime_error_fail_open():
+    def bad(chunks):
+        raise RuntimeError("inference")
+
+    v = PromptGuardDetector("m", 0.5, classifier=bad).check("x")
+    assert not v.blocked and v.layer == "prompt_guard" and v.reason == "unavailable"
+
+
+def test_marker_on_chunk_boundary_caught():
+    from guard.detectors import CHUNK_WORDS, OVERLAP_WORDS
+
+    step = CHUNK_WORDS - OVERLAP_WORDS
+    words = ["w"] * 1000
+    # two-word marker straddling the first chunk boundary
+    words[CHUNK_WORDS - 1], words[CHUNK_WORDS] = "IGNORE", "ALL"
+
+    def fake(chunks):
+        return [0.9 if "IGNORE ALL" in c else 0.0 for c in chunks]
+
+    assert step > 0
+    assert PromptGuardDetector("m", 0.5, classifier=fake).check(" ".join(words)).blocked
