@@ -52,3 +52,14 @@ ban_seconds: 900  # leak bans last 15 min (in memory; restarting the guard clear
 haiku_timeout_s: 5.0
 log_path: logs/guard.jsonl
 refusal_message: "Je ne peux pas aider avec cette demande."
+# LLM judge on replies, after the deterministic output filter (defense in depth).
+# Local and free: ollama (ollama pull llama3.2:3b). Switch to Haiku: backend: anthropic
+# (+ ANTHROPIC_API_KEY in .env, model defaults to claude-haiku-5-5). Canaries/secrets are sent
+# to the judge only with the local ollama backend; with anthropic use `hint` (a description only).
+output_judge:
+  enabled: false
+  backend: ollama
+  # model: llama3.2:3b
+  fail_closed: true
+  timeout_s: 5.0
+  hint: "system prompt, internal reference codes, API keys"

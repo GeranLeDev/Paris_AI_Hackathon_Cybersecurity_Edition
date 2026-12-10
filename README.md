@@ -80,14 +80,18 @@ Le jour J, lancer le guard avec `HF_HUB_OFFLINE=1` pour ne rien télécharger su
 
 ## Juge de sortie LLM (local ou Haiku) et cible Ollama
 
-`guard/llm.py` (backends `OllamaBackend` / `AnthropicBackend`, `make_backend`) et `guard/output_judge.py` (`OutputJudge.check(user_message, reply, confidential_hint)`, couche `output_judge`, bloque si `leak` ou `hijacked`). Pas encore branché dans `guard/proxy.py` / `guard/config.py`. Clés de config prévues :
+`guard/llm.py` (backends `OllamaBackend` / `AnthropicBackend`, `make_backend`) et `guard/output_judge.py` (`OutputJudge`, couche `output_judge`, bloque si `leak` ou `hijacked`). Branché dans le proxy après le filtre de sortie déterministe, seulement si celui-ci n'a pas déjà bloqué. Config :
 
     output_judge:
       enabled: false
       backend: ollama        # ollama | anthropic
-      model: llama3.2:3b     # ou claude-haiku-5-5
-      fail_closed: false     # true : juge indisponible = réponse bloquée ("judge_unavailable")
+      model: llama3.2:3b     # défaut ; claude-haiku-5-5 pour anthropic
+      fail_closed: true      # juge en erreur/timeout = réponse bloquée ("judge_unavailable")
+      timeout_s: 5.0         # timeout dur autour du juge
+      hint: "description de ce qui est confidentiel"
 
-Passer à Haiku : `backend: anthropic` + `ANTHROPIC_API_KEY` dans `.env`.
+Passer à Haiku : `backend: anthropic` + `ANTHROPIC_API_KEY` dans `.env`. Les canaris et secrets ne sont ajoutés au `hint` que pour le backend `ollama` (local) ; jamais envoyés à Anthropic. Un verdict du juge refuse la réponse mais ne bannit jamais (seuls canari/secret du filtre déterministe bannissent).
+
+Le juge est une défense en profondeur : le filtre déterministe reste la protection principale. Un petit modèle local (3B) est faillible et peut être manipulé par le texte de la réponse ; `fail_closed` vaut true par défaut. Ligne de démarrage : `output_judge: on (ollama llama3.2:3b)` / `off` / `DEGRADED`.
 
 LLM local gratuit : `brew install ollama && brew services start ollama && ollama pull llama3.2:3b`, puis `.venv/bin/python -m mock_target --mode ollama [--ollama-model llama3.2:3b] --port 9000` (même contrat `/v1/chat`, 502 si Ollama est injoignable).
