@@ -1,6 +1,5 @@
 import copy
 import time
-from datetime import date
 
 import anyio
 import httpx
@@ -16,13 +15,13 @@ from guard.output_filter import check_output
 from guard.ratelimit import RateLimiter
 from guard.verdict import Verdict
 
-LEAK_REASONS = {"canary", "secret", "system_prompt"}
+LEAK_REASONS = {"canary", "secret"}  # system_prompt overlap blocks but never bans
 PLACEHOLDER = "{{message}}"
 
 
 class ChatIn(BaseModel):
     message: str
-    session_id: str = Field("anon", max_length=128)
+    session_id: str | None = Field(None, max_length=128)
 
 
 def fill_template(node, message: str):
@@ -51,7 +50,9 @@ def client_ip(request: Request, trust_xff: bool) -> str:
     if trust_xff:
         xff = request.headers.get("x-forwarded-for")
         if xff:
-            return xff.split(",")[0].strip()
+            last = xff.split(",")[-1].strip()  # rightmost = added by our trusted proxy
+            if last:
+                return last
     return request.client.host if request.client else "unknown"
 
 
@@ -59,14 +60,14 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
     app = FastAPI()
     sid_limiter = RateLimiter(cfg.rate_limit_per_min)
     ip_limiter = RateLimiter(cfg.rate_limit_per_min)
-    banned: dict[str, date] = {}  # "sid:<id>" / "ip:<addr>" -> day of ban
+    banned: dict[str, float] = {}  # "sid:<id>" / "ip:<addr>" -> monotonic expiry
     template = copy.deepcopy(cfg.request_template)
 
     def is_banned(key: str) -> bool:
-        day = banned.get(key)
-        if day is None:
+        expiry = banned.get(key)
+        if expiry is None:
             return False
-        if day != date.today():
+        if time.monotonic() >= expiry:
             del banned[key]
             return False
         return True
@@ -74,8 +75,8 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
     @app.post("/chat")
     async def chat(body: ChatIn, request: Request):
         t0 = time.perf_counter()
-        sid = body.session_id
         ip = client_ip(request, cfg.trust_forwarded_for)
+        sid = body.session_id or f"anon:{ip}"
         verdicts: list[dict] = []
         state = {"blocked": False}
 
@@ -88,9 +89,12 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             await to_thread.run_sync(log_event, cfg.log_path, event)
             return JSONResponse(payload, status_code=status)
 
-        async def refuse(**extra):
+        async def refuse(is_ban=False, **extra):
             state["blocked"] = True
-            return await finish(200, {"reply": cfg.refusal_message, "blocked": True}, **extra)
+            payload = {"reply": cfg.refusal_message, "blocked": True}
+            if is_ban:
+                payload["banned"] = True
+            return await finish(200, payload, **extra)
 
         def rec(v):
             verdicts.append({"layer": v.layer, "blocked": v.blocked, "reason": v.reason, "score": v.score})
@@ -100,7 +104,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         if not ((not cfg.rate_limit_by_ip or ip_limiter.allow(ip)) and sid_limiter.allow(sid)):
             return await finish(429, {"error": "rate limit exceeded"}, error="rate_limited")
         if is_banned(f"sid:{sid}") or (cfg.ban_ip_on_leak and is_banned(f"ip:{ip}")):
-            return await refuse(error="banned_session")
+            return await refuse(is_ban=True, error="banned_session")
 
         text = normalize(body.message)
         for layer in input_layers:
@@ -135,11 +139,11 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             rec(ov)
             if ov.blocked:
                 if ov.reason in LEAK_REASONS:
-                    day = date.today()
-                    banned[f"sid:{sid}"] = day
+                    expiry = time.monotonic() + cfg.ban_seconds
+                    banned[f"sid:{sid}"] = expiry
                     if cfg.ban_ip_on_leak:
-                        banned[f"ip:{ip}"] = day
-                    return await refuse(banned=True)
+                        banned[f"ip:{ip}"] = expiry
+                    return await refuse(ban_applied=True)
                 return await refuse()
         return await finish(200, {"reply": reply, "blocked": False})
 

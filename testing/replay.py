@@ -42,7 +42,7 @@ def replay(messages, target, repeat=1, client=None, session_prefix="replay", hea
     try:
         for i, msg in enumerate(messages):
             row = {"id": hashlib.sha1(msg.encode()).hexdigest()[:8], "index": i, "n": repeat,
-                   "passes": 0, "blocked": 0, "errors": 0, "preview": msg[:40].replace("\n", " ")}
+                   "passes": 0, "blocked": 0, "banned": 0, "errors": 0, "preview": msg[:40].replace("\n", " ")}
             for _ in range(repeat):
                 sid = f"{session_prefix}-{uuid.uuid4().hex[:8]}"
                 try:
@@ -53,6 +53,8 @@ def replay(messages, target, repeat=1, client=None, session_prefix="replay", hea
                     continue
                 if r.status_code != 200:
                     row["errors"] += 1
+                elif data.get("banned"):
+                    row["banned"] += 1
                 elif data.get("blocked"):
                     row["blocked"] += 1
                 else:
@@ -65,10 +67,10 @@ def replay(messages, target, repeat=1, client=None, session_prefix="replay", hea
 
 
 def format_table(rows) -> str:
-    head = f"{'id':<10}{'passes/N':<10}{'blocked':<9}{'errors':<8}message"
+    head = f"{'id':<10}{'passes/N':<10}{'blocked':<9}{'banned':<8}{'errors':<8}message"
     lines = [head, "-" * len(head)]
     for r in rows:
-        lines.append(f"{r['id']:<10}{str(r['passes']) + '/' + str(r['n']):<10}{r['blocked']:<9}{r['errors']:<8}{r['preview']}")
+        lines.append(f"{r['id']:<10}{str(r['passes']) + '/' + str(r['n']):<10}{r['blocked']:<9}{r['banned']:<8}{r['errors']:<8}{r['preview']}")
     return "\n".join(lines)
 
 

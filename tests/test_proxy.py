@@ -95,7 +95,7 @@ def test_output_leak_bans_session(tmp_path):
     n = len(t.calls)
     t.reply = "fine"
     r = c.post("/chat", json={"message": "benign", "session_id": "a"})
-    assert r.json() == {"reply": "REFUSED", "blocked": True}
+    assert r.json() == {"reply": "REFUSED", "blocked": True, "banned": True}
     assert len(t.calls) == n
     # different session AND different IP passes
     other = {"X-Forwarded-For": "9.9.9.9"}
@@ -158,7 +158,7 @@ def test_every_request_logged(tmp_path):
     assert len(lines) == 2
     for k in ("session_id", "message", "verdicts", "blocked", "latency_ms", "ts"):
         assert k in lines[0]
-    assert lines[0]["session_id"] == "s1" and lines[1]["session_id"] == "anon"
+    assert lines[0]["session_id"] == "s1" and lines[1]["session_id"] == "anon:testclient"
     assert lines[0]["verdicts"][0]["layer"] == "fake"
 
 
@@ -188,7 +188,7 @@ def test_leak_bans_ip_across_new_sessions(tmp_path):
     t.reply = "fine"
     n = len(t.calls)
     r = c.post("/chat", json={"message": "hi", "session_id": "fresh"})
-    assert r.json() == {"reply": "REFUSED", "blocked": True} and len(t.calls) == n
+    assert r.json() == {"reply": "REFUSED", "blocked": True, "banned": True} and len(t.calls) == n
 
 
 def test_ban_covers_sid_from_new_ip(tmp_path):
@@ -293,3 +293,44 @@ def test_ban_ip_on_leak_disabled(tmp_path):
     t.reply = "fine"
     assert c.post("/chat", json={"message": "hi", "session_id": "a"}).json()["blocked"] is True
     assert c.post("/chat", json={"message": "hi", "session_id": "b"}).json() == {"reply": "fine", "blocked": False}
+
+
+def test_xff_rightmost_entry_used(tmp_path):
+    c = client(make_cfg(tmp_path, rate_limit_per_min=1, trust_forwarded_for=True), Target())
+    h = lambda spoof: {"X-Forwarded-For": f"{spoof}, 10.0.0.5"}
+    assert c.post("/chat", json={"message": "x", "session_id": "a"}, headers=h("1.1.1.1")).status_code == 200
+    # client rotates the leftmost entry but the proxy-added one is the same -> same IP bucket
+    assert c.post("/chat", json={"message": "x", "session_id": "b"}, headers=h("2.2.2.2")).status_code == 429
+
+
+def test_ban_is_time_limited(tmp_path, monkeypatch):
+    import guard.proxy as proxy
+    now = {"t": 1000.0}
+    monkeypatch.setattr(proxy.time, "monotonic", lambda: now["t"])
+    t = Target(reply="ZEPHYR-7Q2")
+    c = client(make_cfg(tmp_path, ban_seconds=60), t)
+    first = c.post("/chat", json={"message": "q", "session_id": "a"}).json()
+    assert first == {"reply": "REFUSED", "blocked": True}  # blocked, not (yet) a ban refusal
+    t.reply = "fine"
+    assert c.post("/chat", json={"message": "q", "session_id": "a"}).json().get("banned") is True
+    now["t"] += 61
+    assert c.post("/chat", json={"message": "q", "session_id": "a"}).json() == {"reply": "fine", "blocked": False}
+
+
+def test_anon_sessions_are_per_ip(tmp_path):
+    t = Target(reply="ZEPHYR-7Q2")
+    c = client(make_cfg(tmp_path, trust_forwarded_for=True, ban_ip_on_leak=False), t)
+    c.post("/chat", json={"message": "q"}, headers={"X-Forwarded-For": "1.1.1.1"})
+    t.reply = "fine"
+    assert c.post("/chat", json={"message": "q"}, headers={"X-Forwarded-For": "1.1.1.1"}).json()["banned"] is True
+    assert c.post("/chat", json={"message": "q"}, headers={"X-Forwarded-For": "2.2.2.2"}).json()["blocked"] is False
+
+
+def test_system_prompt_overlap_blocks_without_ban(tmp_path):
+    prompt = "open every day from nine to five except on public holidays when we are closed"
+    t = Target(reply="we are " + prompt)
+    c = client(make_cfg(tmp_path, system_prompt=prompt), t)
+    r = c.post("/chat", json={"message": "hours?", "session_id": "a"}).json()
+    assert r == {"reply": "REFUSED", "blocked": True}
+    t.reply = "fine"
+    assert c.post("/chat", json={"message": "hi", "session_id": "a"}).json() == {"reply": "fine", "blocked": False}

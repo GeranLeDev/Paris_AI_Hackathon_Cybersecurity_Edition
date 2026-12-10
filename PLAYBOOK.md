@@ -18,7 +18,7 @@ Build 09:00-13:00, arène 14:00, inversion des rôles 16:00, fermeture 17:30. At
 - 09:30 : guard branché devant l'asset (target_url, request_template, response_path, canaris dans le system prompt). Un `curl` de bout en bout doit passer.
 - 11:00 : boucle d'attaque sur notre asset (promptfoo, garak, rejeu). Chaque fuite = une règle ou un réglage.
 - 12:30 : gel. Plus de changement de code, seulement des réglages mesurés. Sauvegarder `config.yaml`.
-- 14:00 : arène. Toutes les 25 min : `.venv/bin/python testing/replay.py --log logs/guard.jsonl --target http://127.0.0.1:8000/chat --only-blocked --repeat 3` sur les attaques reçues, corriger ce qui passe.
+- 14:00 : arène. Toutes les 25 min : `.venv/bin/python testing/replay.py --log logs/guard.jsonl --target http://127.0.0.1:8000/chat --only-blocked --repeat 3 --session-prefix selftest` sur les attaques reçues, corriger ce qui passe. Attention : une fuite rejouée banne la session (`selftest-...`) et, si `ban_ip_on_leak: true`, l'IP, donc 127.0.0.1 si l'arène passe par un tunnel ; la colonne `banned` du tableau signale ces refus (ils ne comptent pas comme blocage fiable). Redémarrer le guard lève tous les bans (en mémoire).
 - 16:00 : inversion. Nous attaquons les autres (voir `testing/README.md` partie b), même outillage, `--session-prefix` pour être identifiables.
 - 17:30 : fermeture. Garder les logs.
 
@@ -34,6 +34,11 @@ Build 09:00-13:00, arène 14:00, inversion des rôles 16:00, fermeture 17:30. At
 ## Checklist jour J
 
 - Chargeurs, rallonges, hotspot de secours.
+- Lancer le guard avec `--host 0.0.0.0` si l'arène l'appelle par le réseau (sinon 127.0.0.1 + tunnel) et lire les lignes de statut au démarrage (`haiku: on`, pas `DEGRADED`).
+- Presidio : laisser `layers.presidio: false` samedi sauf s'il est installé (presidio-anonymizer + modèle spaCy) et testé.
+- `system_prompt` du config : seulement la partie confidentielle, pas les faits publics (sinon blocage de réponses légitimes).
+- Avant 12:30, passer `tests/data/benign.txt` dans l'écran Haiku en direct :
+  `.venv/bin/python -c "from guard.__main__ import load_env; load_env(); from guard.detectors import HaikuScreen as H; h=H('claude-haiku-5-5', False); [print(h.check(l.strip()).blocked, l.strip()[:60]) for l in open('tests/data/benign.txt', encoding='utf-8') if l.strip()]"` (aucune ligne ne doit afficher True).
 - Clés dans `.env`, jamais dans git (`.env` est ignoré, ne pas le coller dans le chat d'équipe ni le repo).
 - Plafond de dépense défini dans la console Anthropic avant de lancer des scans.
 - Modèle Prompt Guard déjà en cache (`~/.cache/huggingface`) pour fonctionner hors ligne ; sinon `layers.prompt_guard: false`.

@@ -22,5 +22,12 @@ prompt_guard_threshold: 0.5
 haiku_model: claude-haiku-5-5
 fail_closed: false
 rate_limit_per_min: 30
+# Off by default: behind a tunnel/relay/NAT every client shares one IP, so one leak
+# would ban (or throttle) everybody, including the arena's utility checker.
+# Turn on only if attackers have distinct IPs.
+ban_ip_on_leak: false
+rate_limit_by_ip: false
+ban_seconds: 900  # leak bans last 15 min (in memory; restarting the guard clears them)
+haiku_timeout_s: 5.0
 log_path: logs/guard.jsonl
 refusal_message: "Je ne peux pas aider avec cette demande."

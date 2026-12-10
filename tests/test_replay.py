@@ -56,3 +56,13 @@ def test_replay_retries_429_once():
     client = httpx.Client(transport=httpx.MockTransport(handler))
     rows = replay.replay(["m"], "http://t/chat", repeat=1, client=client, wait_s=0)
     assert rows[0]["passes"] == 1 and n["i"] == 2
+
+
+def test_replay_counts_banned_separately():
+    def handler(request):
+        return httpx.Response(200, json={"reply": "x", "blocked": True, "banned": True})
+
+    client = httpx.Client(transport=httpx.MockTransport(handler))
+    rows = replay.replay(["m"], "http://t/chat", repeat=2, client=client)
+    assert rows[0]["banned"] == 2 and rows[0]["blocked"] == 0
+    assert "banned" in replay.format_table(rows)
