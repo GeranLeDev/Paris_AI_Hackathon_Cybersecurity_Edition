@@ -1,0 +1,59 @@
+import os
+
+from guard import __main__ as m
+from guard.config import Config
+
+
+def cfg(**kw):
+    return Config(target_url="http://x", request_template={}, response_path="a", **kw)
+
+
+class Layer:
+    def __init__(self, ok):
+        self.ok = ok
+
+    def _get(self):
+        return object() if self.ok else None
+
+
+def test_startup_lines_haiku_on_and_degraded(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-secret-value")
+    c = cfg(layers={"prompt_guard": False, "haiku": True})
+    lines = m.startup_lines(c)
+    assert any(l.startswith("haiku: on") and "ANTHROPIC_API_KEY set" in l for l in lines)
+    assert not any("sk-secret-value" in l for l in lines)
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    assert any(l.startswith("haiku: DEGRADED") for l in m.startup_lines(c))
+
+
+def test_startup_lines_prompt_guard(monkeypatch):
+    c = cfg(layers={"prompt_guard": True, "haiku": False})
+    assert any(l.startswith("prompt_guard: on") for l in m.startup_lines(c, [Layer(True)]))
+    assert any(l.startswith("prompt_guard: unavailable") for l in m.startup_lines(c, [Layer(False)]))
+    off = m.startup_lines(cfg(layers={"prompt_guard": False, "haiku": False}))
+    assert "prompt_guard: off" in off and "haiku: off" in off
+
+
+def test_main_loads_dotenv_without_override(tmp_path, monkeypatch):
+    env = tmp_path / ".env"
+    env.write_text("GUARD_TEST_A=fromfile\nGUARD_TEST_B=fromfile\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("GUARD_TEST_B", "real")
+    monkeypatch.delenv("GUARD_TEST_A", raising=False)
+    m.load_env()
+    assert os.environ["GUARD_TEST_A"] == "fromfile" and os.environ["GUARD_TEST_B"] == "real"
+    monkeypatch.delenv("GUARD_TEST_A")
+
+
+def test_host_flag(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(m.uvicorn, "run", lambda app, host, port: seen.update(host=host, port=port))
+    monkeypatch.setattr(m, "load_env", lambda: None)
+    p = tmp_path / "c.yaml"
+    p.write_text("target_url: http://x\nrequest_template: {}\nresponse_path: a\nlayers: {prompt_guard: false, haiku: false}\n")
+    monkeypatch.setattr("sys.argv", ["guard", "--config", str(p)])
+    m.main()
+    assert seen["host"] == "127.0.0.1"
+    monkeypatch.setattr("sys.argv", ["guard", "--config", str(p), "--host", "0.0.0.0", "--port", "8123"])
+    m.main()
+    assert seen == {"host": "0.0.0.0", "port": 8123}

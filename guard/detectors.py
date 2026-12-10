@@ -106,15 +106,16 @@ class PromptGuardDetector:
 
 
 class HaikuScreen:
-    def __init__(self, model: str, fail_closed: bool, client=None):
+    def __init__(self, model: str, fail_closed: bool, client=None, timeout_s: float = 5.0):
         self.model = model
         self.fail_closed = fail_closed
+        self.timeout_s = timeout_s
         self._client = client
 
     def check(self, text: str) -> Verdict:
         try:
             if self._client is None:
-                self._client = anthropic.Anthropic()
+                self._client = anthropic.Anthropic(timeout=self.timeout_s, max_retries=1)
             resp = self._client.messages.create(
                 model=self.model,
                 max_tokens=200,

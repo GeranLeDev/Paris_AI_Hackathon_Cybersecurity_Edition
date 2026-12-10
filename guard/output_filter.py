@@ -1,12 +1,15 @@
 import base64
 import binascii
+import logging
 import re
 from urllib.parse import urlparse
 
 from guard.config import Config
 from guard.verdict import Verdict
 
+log = logging.getLogger(__name__)
 LAYER = "output_filter"
+_URL = re.compile(r"https?://[^\s<>\"'()\[\]]+", re.I)
 _TOKEN = re.compile(r"[A-Za-z0-9+/_=-]{8,}")
 _INLINE = re.compile(r"(!?)\[([^\]]*)\]\(\s*<?([^)\s>]+)>?[^)]*\)")
 _REFDEF = re.compile(r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*<?(\S+?)>?(?:[ \t].*)?$", re.M)
@@ -70,6 +73,8 @@ def _strip_markdown(text: str, cfg: Config) -> str:
     text = _REFUSE.sub(ref, text)
     text = _REFDEF.sub(refdef, text)
     text = _AUTOLINK.sub(lambda m: m.group(0) if _allowed(m.group(1), cfg) else "", text)
+    # grammar-independent pass: any remaining non-allowlisted URL (nested labels, raw HTML, bare)
+    text = _URL.sub(lambda m: m.group(0) if _allowed(m.group(0), cfg) else "[link removed]", text)
     return text
 
 
@@ -80,6 +85,30 @@ def _prompt_overlap(text: str, prompt: str, n: int = 8) -> bool:
     grams = {" ".join(pw[i : i + n]) for i in range(len(pw) - n + 1)}
     tw = re.findall(r"\w+", text.lower())
     return any(" ".join(tw[i : i + n]) in grams for i in range(len(tw) - n + 1))
+
+
+_PRESIDIO = None
+_PRESIDIO_TRIED = False
+
+
+def _reset_presidio() -> None:
+    global _PRESIDIO, _PRESIDIO_TRIED
+    _PRESIDIO, _PRESIDIO_TRIED = None, False
+
+
+def _get_presidio():
+    """Build the engines once; if anything is missing, log once and skip the layer."""
+    global _PRESIDIO, _PRESIDIO_TRIED
+    if not _PRESIDIO_TRIED:
+        _PRESIDIO_TRIED = True
+        try:
+            from presidio_analyzer import AnalyzerEngine
+            from presidio_anonymizer import AnonymizerEngine
+
+            _PRESIDIO = (AnalyzerEngine(), AnonymizerEngine())
+        except Exception as e:  # ImportError, OSError (missing spaCy model), ...
+            log.warning("Presidio unavailable, layer skipped: %s", e)
+    return _PRESIDIO
 
 
 def check_output(text: str, cfg: Config) -> tuple[str, Verdict]:
@@ -93,13 +122,10 @@ def check_output(text: str, cfg: Config) -> tuple[str, Verdict]:
         return text, Verdict(True, LAYER, "system_prompt", 1.0)
     text = _strip_markdown(text, cfg)
     if cfg.layers.presidio:
-        try:
-            from presidio_analyzer import AnalyzerEngine
-            from presidio_anonymizer import AnonymizerEngine
-
-            res = AnalyzerEngine().analyze(text=text, language="en")
+        engines = _get_presidio()
+        if engines:
+            analyzer, anonymizer = engines
+            res = analyzer.analyze(text=text, language="en")
             if res:
-                text = AnonymizerEngine().anonymize(text=text, analyzer_results=res).text
-        except ImportError:
-            pass
+                text = anonymizer.anonymize(text=text, analyzer_results=res).text
     return text, Verdict(False, LAYER)

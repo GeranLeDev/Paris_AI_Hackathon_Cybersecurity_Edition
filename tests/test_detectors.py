@@ -109,3 +109,21 @@ def test_marker_on_chunk_boundary_caught():
 
     assert step > 0
     assert PromptGuardDetector("m", 0.5, classifier=fake).check(" ".join(words)).blocked
+
+
+def test_haiku_client_built_once_with_timeout(monkeypatch):
+    made = []
+
+    class Fake:
+        def __init__(self, **kw):
+            made.append(kw)
+            self.messages = self
+
+        def create(self, **kw):
+            raise RuntimeError("down")
+
+    monkeypatch.setattr(anthropic, "Anthropic", Fake)
+    h = HaikuScreen("m", False, timeout_s=3.0)
+    h.check("a")
+    h.check("b")
+    assert made == [{"timeout": 3.0, "max_retries": 1}]
