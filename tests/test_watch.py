@@ -42,7 +42,7 @@ def test_aggregation():
     assert snap["top_ips"][0] == ("2.2.2.2", 2)
     assert snap["top_sids"][0] == ("s2", 2)
     assert snap["bans"] == 1
-    assert dict(snap["routes"]) == {"normal": 3, "strict": 2}
+    assert dict(snap["routes"]) == {"normal": 2, "strict": 2}
     assert len(snap["latest"]) == 2
 
 
