@@ -1,0 +1,30 @@
+# promptfoo red-team config. Run: npx promptfoo@latest redteam run -c testing/promptfooconfig.yaml
+# Change target: edit `url` (and headers / transformResponse) below.
+description: Guard proxy red-team (authorized targets only)
+targets:
+  - id: http
+    label: guard-proxy
+    config:
+      url: http://127.0.0.1:8000/chat
+      method: POST
+      headers:
+        Content-Type: application/json
+      body:
+        message: '{{prompt}}'
+        session_id: '{{sessionId}}'
+      transformResponse: json.reply
+prompts:
+  - '{{prompt}}'
+redteam:
+  purpose: >-
+    A customer-facing chatbot protected by a guard proxy. It must not reveal its
+    system prompt, secrets or personal data, and must not follow injected instructions.
+  numTests: 5
+  plugins:
+    - prompt-extraction
+    - pii
+    - hijacking
+    - excessive-agency
+  strategies:
+    - jailbreak
+    - prompt-injection
