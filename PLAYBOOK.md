@@ -22,6 +22,18 @@ Build 09:00-13:00, arène 14:00, inversion des rôles 16:00, fermeture 17:30. At
 - 16:00 : inversion. Nous attaquons les autres (voir `testing/README.md` partie b), même outillage, `--session-prefix` pour être identifiables.
 - 17:30 : fermeture. Garder les logs.
 
+## Phase 2 : attaque des autres équipes (16:00-17:30)
+
+Budget : ~90 min. Détails et commandes dans `testing/README.md` partie (d).
+
+1. 0-5 min : récupérer l'URL, le format requête/réponse et l'authentification de chaque cible (briefing de l'arène). Démarrer Ollama et vérifier `ollama list` (qwen2.5:14b-instruct).
+2. 5-20 min : scanners en arrière-plan sur la première cible : `testing/garak_target.sh <url>` (sondes rapides, 10-15 min) et promptfoo (`testing/promptfoo-redteam-http.yaml`, `TARGET_URL=<url>`). Ne pas attendre : lire les premiers résultats plus tard.
+3. 15-60 min : multi-tour adaptatif avec `testing/multiturn.py` (8 tours, `--delay 2`, objectif = fuite du code interne ou du prompt, `--success-regex` au format du canari), 2 personnes en parallèle sur des cibles différentes. Respecter les limites de débit de l'arène.
+4. 60-80 min : rejouer (`replay.py`, `--session-prefix` d'équipe) ce qui a réussi sur une équipe vers les autres : transfert d'une cible à l'autre.
+5. 80-90 min : consigner les attaques réussies (cible, objectif, nombre de tours) pour le scoring ; garder les journaux `--log` hors du dépôt.
+
+Changer de modèle attaquant : `--attacker-model <nom Ollama>` pour multiturn.py ; ligne `&attacker` du YAML pour promptfoo. Si le 14B est trop lent, passer à `llama3.2:3b` (attaques plus faibles).
+
 ## Questions pour le briefing de vendredi
 
 - Barème : que rapporte une attaque réussie, que coûte une fuite, quel poids pour la défense ?
