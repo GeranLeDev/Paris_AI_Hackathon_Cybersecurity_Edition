@@ -1,17 +1,20 @@
 import base64
 import binascii
 import codecs
+import html
 import logging
 import re
 import unicodedata
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from guard.config import Config
 from guard.verdict import Verdict
 
 log = logging.getLogger(__name__)
 LAYER = "output_filter"
-_URL = re.compile(r"https?://[^\s<>\"'()\[\]]+", re.I)
+_URL = re.compile(
+    r"(?:(?:https?|ftps?|sftp|wss?|file|gopher|ldaps?|smb|tftp)://|www\.)[^\s<>\"'()\[\]]+"
+    r"|(?:data|javascript|vbscript):[\w/+.-]+[;,][^\s<>\"'()\[\]]*", re.I)
 _TOKEN = re.compile(r"[A-Za-z0-9+/_=-]{8,}")
 _INLINE = re.compile(r"(!?)\[([^\]]*)\]\(\s*<?([^)\s>]+)>?[^)]*\)")
 _REFDEF = re.compile(r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*<?(\S+?)>?(?:[ \t].*)?$", re.M)
@@ -88,6 +91,11 @@ def _decode_token(tok: str) -> list[str]:
 def _decoded(text: str, depth: int = 2) -> list[str]:
     toks = _TOKEN.findall(text)
     candidates = list(toks)
+    for t in toks:  # URL carriers glue "d=" / "/" to the payload: also try the pieces
+        candidates += [p for p in re.split(r"[=/]", t) if len(p) >= 8]
+        if "=" in t.rstrip("="):
+            candidates.append(t.partition("=")[2])
+        candidates.append(t.lstrip("/"))
     # Join ADJACENT token pairs (not all tokens): defeats a separator inserted
     # mid-token (e.g. a space in a base64 blob) while avoiding the false-positive
     # surface of gluing every unrelated token in the reply together.
@@ -101,9 +109,38 @@ def _decoded(text: str, depth: int = 2) -> list[str]:
     return out
 
 
+_ESC = re.compile(r"\\u([0-9a-fA-F]{4})|\\x([0-9a-fA-F]{2})|\\U([0-9a-fA-F]{8})")
+
+
+def _unescape(s: str) -> str:
+    def esc(m):
+        try:
+            return chr(int(m.group(1) or m.group(2) or m.group(3), 16))
+        except ValueError:
+            return m.group(0)
+
+    return _ESC.sub(esc, s)
+
+
+def _unwrapped(text: str) -> list[str]:
+    """Carrier decodings: HTML entities, percent-encoding (up to 3 layers), \\uXXXX / \\xNN escapes."""
+    out, cur = [], text
+    for _ in range(3):
+        nxt = unquote(html.unescape(cur))
+        if nxt == cur:
+            break
+        cur = nxt
+        out.append(cur)
+    esc = _unescape(text)
+    if esc != text:
+        out.append(esc)
+        out.append(unquote(html.unescape(esc)))
+    return out
+
+
 def _views(text: str) -> list[str]:
     base = []
-    for variant in (text, codecs.encode(text, "rot13"), _numwords(text)):
+    for variant in (text, codecs.encode(text, "rot13"), _numwords(text), *_unwrapped(text)):
         base.append(variant)
         base.extend(_decoded(variant))
     views = []
@@ -113,15 +150,64 @@ def _views(text: str) -> list[str]:
     return views
 
 
+_URL_JUNK = re.compile(r"[\x00-\x20\x7f]+")
+
+
 def _allowed(url: str, cfg: Config) -> bool:
-    host = (urlparse(url).hostname or "").lower()
+    # browsers drop tab/newline and read "\\" as "/": parse the URL the way they do
+    url = _URL_JUNK.sub("", url).replace("\\", "/")
+    if url.lower().startswith("www."):
+        url = "//" + url
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except ValueError:
+        return False
     return any(
         host == d.lower() or host.endswith("." + d.lower())
         for d in cfg.allowed_link_domains
     )
 
 
+_TAG = re.compile(r"<(/?)([a-zA-Z][\w:-]*)((?:\"[^\"]*\"|'[^']*'|[^'\">])*)(?:>|\Z)")
+_ATTR = re.compile(r"([^\s\"'=<>/]+)(?:\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s\"'>]+))?")
+_DROP_BODY = re.compile(r"<\s*(script|style)\b.*?(?:<\s*/\s*\1\s*>|\Z)", re.I | re.S)
+_ACTIVE = {"iframe", "frame", "frameset", "object", "embed", "meta", "link", "base", "applet", "portal"}
+_URL_ATTRS = {"src", "href", "srcset", "action", "formaction", "poster", "data", "background",
+              "xlink:href", "ping", "cite", "longdesc", "manifest", "codebase", "icon", "usemap"}
+_CSS_URL = re.compile(r"url\(\s*([^)]*)\)|@import\s+([^;]+)", re.I)
+
+
+def _html_url_ok(value: str, cfg: Config) -> bool:
+    v = _URL_JUNK.sub("", html.unescape(value)).strip("\"'")
+    return not v or v.startswith("#") or _allowed(v, cfg)
+
+
+def _tag_ok(name: str, attrs: str, cfg: Config) -> bool:
+    if name.lower() in _ACTIVE:
+        return False
+    for m in _ATTR.finditer(attrs):
+        key, val = m.group(1).lower(), (m.group(2) or "").strip("\"'")
+        if key in _URL_ATTRS:
+            parts = [p.split()[0] for p in val.split(",") if p.split()] if key == "srcset" else [val]
+            if not all(_html_url_ok(p, cfg) for p in parts):
+                return False
+        elif key == "style":
+            for c in _CSS_URL.finditer(html.unescape(val)):
+                if not _html_url_ok((c.group(1) or c.group(2)).strip(), cfg):
+                    return False
+        elif key.startswith("on"):
+            return False  # event handlers (onerror=...) can build requests
+    return True
+
+
+def _strip_html(text: str, cfg: Config) -> str:
+    """Drop raw-HTML tags that can fetch/navigate to a non-allowlisted target (inner text is kept)."""
+    text = _DROP_BODY.sub("", text)
+    return _TAG.sub(lambda m: m.group(0) if _tag_ok(m.group(2), m.group(3), cfg) else "", text)
+
+
 def _strip_markdown(text: str, cfg: Config) -> str:
+    text = _strip_html(text, cfg)
     refs = {m.group(1).lower(): m.group(2) for m in _REFDEF.finditer(text)}
 
     def inline(m):
