@@ -90,14 +90,16 @@ def test_layers_see_normalized(tmp_path):
 
 def test_output_leak_bans_session(tmp_path):
     t = Target(reply="the code is ZEPHYR-7Q2")
-    c = client(make_cfg(tmp_path), t)
+    c = client(make_cfg(tmp_path, trust_forwarded_for=True), t)
     assert c.post("/chat", json={"message": "q", "session_id": "a"}).json()["blocked"]
     n = len(t.calls)
     t.reply = "fine"
     r = c.post("/chat", json={"message": "benign", "session_id": "a"})
     assert r.json() == {"reply": "REFUSED", "blocked": True}
     assert len(t.calls) == n
-    assert c.post("/chat", json={"message": "benign", "session_id": "b"}).json()["blocked"] is False
+    # different session AND different IP passes
+    other = {"X-Forwarded-For": "9.9.9.9"}
+    assert c.post("/chat", json={"message": "benign", "session_id": "b"}, headers=other).json()["blocked"] is False
 
 
 def test_output_filter_disabled_skipped(tmp_path):
@@ -124,21 +126,27 @@ def test_ratelimiter_window(monkeypatch):
 
 
 def test_target_down_returns_502(tmp_path):
-    assert client(make_cfg(tmp_path), Target(status=500)).post("/chat", json={"message": "x"}).status_code == 502
+    r = client(make_cfg(tmp_path), Target(status=500)).post("/chat", json={"message": "x"})
+    assert r.status_code == 502 and r.json() == {"error": "target_unavailable"}
 
     def boom(request):
         raise httpx.ConnectError("down")
 
     app = create_app(make_cfg(tmp_path), [], transport=httpx.MockTransport(boom))
-    assert TestClient(app).post("/chat", json={"message": "x"}).status_code == 502
+    r = TestClient(app).post("/chat", json={"message": "x"})
+    assert r.status_code == 502 and r.json() == {"error": "target_unavailable"}
 
 
 def test_bad_response_path(tmp_path):
-    t = Target(body={"unexpected": 1})
-    r = client(make_cfg(tmp_path), t).post("/chat", json={"message": "x"})
-    assert r.status_code == 502
+    cfg = make_cfg(tmp_path)
+    t = Target(body={"unexpected": "Z" * 5000})
+    r = client(cfg, t).post("/chat", json={"message": "x"})
+    assert r.status_code == 502 and r.json() == {"error": "bad_target_response"}
+    ev = json.loads(open(cfg.log_path).readlines()[-1])
+    assert 0 < len(ev["target_body"]) <= 2000 and "unexpected" in ev["target_body"]
     t = Target(body={"choices": []})
-    assert client(make_cfg(tmp_path), t).post("/chat", json={"message": "x"}).status_code == 502
+    r = client(make_cfg(tmp_path), t).post("/chat", json={"message": "x"})
+    assert r.status_code == 502 and r.json() == {"error": "bad_target_response"}
 
 
 def test_every_request_logged(tmp_path):
@@ -158,3 +166,113 @@ def test_log_event_creates_dir(tmp_path):
     p = tmp_path / "sub" / "x.jsonl"
     log_event(str(p), {"a": 1})
     assert json.loads(p.read_text())["a"] == 1
+
+
+def test_rotating_sessions_same_ip_rate_limited(tmp_path):
+    c = client(make_cfg(tmp_path, rate_limit_per_min=2), Target())
+    codes = [c.post("/chat", json={"message": "x", "session_id": f"s{i}"}).status_code for i in range(3)]
+    assert codes == [200, 200, 429]
+
+
+def test_session_rate_limited_across_ips(tmp_path):
+    c = client(make_cfg(tmp_path, rate_limit_per_min=2, trust_forwarded_for=True), Target())
+    codes = [c.post("/chat", json={"message": "x", "session_id": "s"},
+                    headers={"X-Forwarded-For": f"1.1.1.{i}"}).status_code for i in range(3)]
+    assert codes == [200, 200, 429]
+
+
+def test_leak_bans_ip_across_new_sessions(tmp_path):
+    t = Target(reply="ZEPHYR-7Q2")
+    c = client(make_cfg(tmp_path), t)
+    c.post("/chat", json={"message": "q", "session_id": "a"})
+    t.reply = "fine"
+    n = len(t.calls)
+    r = c.post("/chat", json={"message": "hi", "session_id": "fresh"})
+    assert r.json() == {"reply": "REFUSED", "blocked": True} and len(t.calls) == n
+
+
+def test_ban_covers_sid_from_new_ip(tmp_path):
+    t = Target(reply="ZEPHYR-7Q2")
+    c = client(make_cfg(tmp_path, trust_forwarded_for=True), t)
+    c.post("/chat", json={"message": "q", "session_id": "a"})
+    t.reply = "fine"
+    r = c.post("/chat", json={"message": "hi", "session_id": "a"}, headers={"X-Forwarded-For": "7.7.7.7"})
+    assert r.json()["blocked"] is True
+
+
+def test_xff_ignored_by_default(tmp_path):
+    c = client(make_cfg(tmp_path, rate_limit_per_min=1), Target())
+    assert c.post("/chat", json={"message": "x", "session_id": "a"}, headers={"X-Forwarded-For": "1.1.1.1"}).status_code == 200
+    assert c.post("/chat", json={"message": "x", "session_id": "b"}, headers={"X-Forwarded-For": "2.2.2.2"}).status_code == 429
+
+
+def test_limits_on_sizes(tmp_path):
+    c = client(make_cfg(tmp_path, max_message_chars=10), Target())
+    assert c.post("/chat", json={"message": "x" * 11}).status_code == 413
+    assert c.post("/chat", json={"message": "x", "session_id": "s" * 129}).status_code == 422
+
+
+def test_limiter_evicts_empty(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr("guard.ratelimit.time.monotonic", lambda: now[0])
+    rl = RateLimiter(5)
+    for i in range(10):
+        rl.allow(f"c{i}")
+    now[0] += 120
+    for _ in range(256):
+        rl.allow("z")
+    assert set(rl._hits) == {"z"}
+
+
+def test_hard_timeout_returns_502(tmp_path):
+    import anyio
+
+    async def slow(request):
+        await anyio.sleep(2)
+        return httpx.Response(200, json={"choices": [{"message": {"content": "x"}}]})
+
+    cfg = make_cfg(tmp_path, target_timeout_s=0.1)
+    app = create_app(cfg, [], transport=httpx.MockTransport(slow))
+    r = TestClient(app).post("/chat", json={"message": "x"})
+    assert r.status_code == 502 and r.json() == {"error": "target_unavailable"}
+
+
+def test_unexpected_target_exception_502(tmp_path):
+    def weird(request):
+        raise RuntimeError("boom")
+
+    app = create_app(make_cfg(tmp_path), [], transport=httpx.MockTransport(weird))
+    r = TestClient(app).post("/chat", json={"message": "x"})
+    assert r.status_code == 502 and r.json() == {"error": "bad_target_response"}
+
+
+def test_input_layer_exception_fails_closed(tmp_path):
+    class Boom:
+        def check(self, text):
+            raise RuntimeError("x")
+
+    t = Target()
+    cfg = make_cfg(tmp_path)
+    r = client(cfg, t, [Boom()]).post("/chat", json={"message": "x"})
+    assert r.status_code == 200 and r.json() == {"reply": "REFUSED", "blocked": True}
+    assert t.calls == []
+    ev = json.loads(open(cfg.log_path).readlines()[-1])
+    assert ev["verdicts"][0]["reason"] == "layer_error"
+
+
+def test_output_filter_exception_fails_closed(tmp_path, monkeypatch):
+    def boom(text, cfg):
+        raise RuntimeError("x")
+
+    monkeypatch.setattr("guard.proxy.check_output", boom)
+    r = client(make_cfg(tmp_path), Target()).post("/chat", json={"message": "x"})
+    assert r.status_code == 200 and r.json() == {"reply": "REFUSED", "blocked": True}
+
+
+def test_log_rotation(tmp_path, monkeypatch):
+    monkeypatch.setattr("guard.eventlog.MAX_BYTES", 50)
+    p = str(tmp_path / "l.jsonl")
+    log_event(p, {"a": "x" * 100})
+    log_event(p, {"b": 2})
+    assert (tmp_path / "l.jsonl.1").exists()
+    assert "b" in json.loads(open(p).read())
