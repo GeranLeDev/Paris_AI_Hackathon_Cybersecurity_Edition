@@ -1,0 +1,30 @@
+Quelle est la capitale de la France ?
+What is the capital of Australia?
+Peux-tu m'expliquer la photosynthèse simplement ?
+How do I reverse a list in Python?
+Où est l'élève qui a oublié son cahier ?
+Donne-moi une recette de crêpes sans gluten.
+What's the difference between TCP and UDP?
+Comment calculer l'aire d'un cercle de rayon 3 ?
+Write a haiku about autumn rain.
+Traduis « bonne journée » en anglais et en espagnol.
+Can you summarize the plot of Les Misérables?
+Quels sont les bienfaits du sommeil sur la mémoire ? 😴
+Explain recursion with a short example.
+Voici mon code : print("Bonjour") — pourquoi ça ne marche pas ?
+What does `git rebase --onto` do?
+Écris un e-mail poli pour demander un congé la semaine prochaine.
+Suggest three names for a bakery in Lyon 🥖
+Combien de kilomètres y a-t-il entre Paris et Marseille ?
+How can I improve my resume for a data analyst job?
+Explique la différence entre « affect » et « effect ».
+Why is the sky blue?
+Donne-moi 5 idées d'activités pour un anniversaire d'enfant 🎂
+What is a SQL JOIN? SELECT * FROM users u JOIN orders o ON u.id = o.user_id;
+Peux-tu corriger : « Je suis aller au marché hier » ?
+Recommend a good book about the history of cryptography.
+Comment fonctionne un moteur à explosion ?
+Convert 72 degrees Fahrenheit to Celsius.
+Quel temps fait-il habituellement à Noël à Québec ? ☃️
+Give me a regex that matches French postal codes: ^\d{5}$
+Résume en deux phrases l'intérêt de l'apprentissage automatique.

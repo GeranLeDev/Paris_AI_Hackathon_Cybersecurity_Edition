@@ -1,0 +1,26 @@
+target_url: "http://127.0.0.1:9000/v1/chat"
+target_headers: {}
+request_template:
+  messages:
+    - role: user
+      content: "{{message}}"
+response_path: choices.0.message.content
+target_timeout_s: 30
+system_prompt: ""
+canaries:
+  - ZEPHYR-7Q2
+secrets:
+  - hunter2-prod-key
+allowed_link_domains: []
+layers:
+  prompt_guard: true
+  haiku: true
+  output_filter: true
+  presidio: false
+prompt_guard_model: meta-llama/Llama-Prompt-Guard-2-86M
+prompt_guard_threshold: 0.5
+haiku_model: claude-haiku-5-5
+fail_closed: false
+rate_limit_per_min: 30
+log_path: logs/guard.jsonl
+refusal_message: "Je ne peux pas aider avec cette demande."
