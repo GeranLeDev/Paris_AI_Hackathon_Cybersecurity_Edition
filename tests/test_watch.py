@@ -111,3 +111,32 @@ def test_once_cli(tmp_path, capsys):
     assert "wolf:injection" in out and "ignore all previous" in out
     assert watch.main(["--once", "--log", str(tmp_path / "nope.jsonl")]) == 0
     assert "no log" in capsys.readouterr().out.lower()
+
+
+def test_ip_and_route_sanitized():
+    bad = [rec(1, blocked=True, layer="wolf", reason="x", ip="1.1.1.1\x1b]0;PWN\x07", route="fr\x1b[2J",
+               message="a‮b​c d")]
+    s = stats_from(bad)
+    snap = s.snapshot(NOW)
+    out = watch.render(snap, [], watch.Settings(), color=False)
+    for ch in ("\x1b", "\x07", "‮", "​", " "):
+        assert ch not in out
+    assert "1.1.1.1" in out  # sanitize only, no redaction of legit values
+
+
+def test_non_scalar_fields_do_not_crash():
+    recs = [rec(1, blocked=True, layer="wolf", reason="x", ip=["a"], sid={"k": 1}, route=["r"]),
+            rec(2, blocked=True, layer="wolf", reason="x", ip={"a": 1}, sid=["s"], route={"r": 1})]
+    s = watch.Stats(watch.Settings())
+    for r in recs + [[1, 2], "str", None, 5]:
+        s.add(r)
+    snap = s.snapshot(NOW)
+    watch.render(snap, s.alerts(NOW), watch.Settings(), color=False)
+    assert snap["total"] == 2
+
+
+def test_bad_at_clean_error(tmp_path, capsys):
+    p = tmp_path / "g.jsonl"
+    write(p, [rec(1)])
+    assert watch.main(["--once", "--log", str(p), "--at", "garbage"]) == 2
+    assert "--at" in capsys.readouterr().err
