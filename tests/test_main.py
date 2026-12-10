@@ -103,3 +103,8 @@ def test_build_judge():
     assert m.build_judge(cfg()) is None
     j = m.build_judge(cfg(output_judge={"enabled": True, "timeout_s": 3}))
     assert j.fail_closed is True and j.backend.model == "llama3.2:3b"
+
+
+def test_startup_line_input_variants():
+    assert "input_variants: on" in m.startup_lines(cfg())
+    assert "input_variants: off" in m.startup_lines(cfg(input_variants=False))

@@ -71,6 +71,7 @@ def startup_lines(cfg, layers=()) -> list[str]:
                      + (" (blocks all replies)" if o.fail_closed else " (fails open)"))
     else:
         lines.append(f"output_judge: on ({o.backend} {o.model_name()})")
+    lines.append(f"input_variants: {'on' if cfg.input_variants else 'off'}")
     lines.append(f"output_filter: {'on' if cfg.layers.output_filter else 'off'}")
     if not cfg.layers.presidio:
         lines.append("presidio: off")

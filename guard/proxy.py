@@ -1,5 +1,6 @@
 import copy
 import time
+from functools import partial
 
 import anyio
 import httpx
@@ -14,6 +15,7 @@ from guard.eventlog import log_event
 from guard.normalize import normalize
 from guard.output_filter import check_output
 from guard.ratelimit import RateLimiter
+from guard.variants import variants
 from guard.verdict import Verdict
 
 LEAK_REASONS = {"canary", "secret"}  # system_prompt overlap blocks but never bans
@@ -115,11 +117,12 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
 
         text = normalize(body.message)
         # --- multi-detector: classifier detectors (any/all), every verdict logged ---
+        extra_texts = variants(text)[1:] if cfg.input_variants else []  # spaced/leet renderings
         cls_verdicts = []
         det_error = False
         for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
             try:
-                v = await to_thread.run_sync(det.check, text)
+                v = await to_thread.run_sync(partial(det.check, text, extra=extra_texts))
             except Exception:
                 v = Verdict(True, det.name, "layer_error", 1.0)
                 det_error = True  # fail closed in any AND all mode

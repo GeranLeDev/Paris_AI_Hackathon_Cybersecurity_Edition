@@ -96,3 +96,12 @@ def test_output_judge_defaults():
     c2 = Config(target_url="http://x", request_template={}, response_path="a",
                 output_judge={"backend": "anthropic"})
     assert c2.output_judge.model_name() == "claude-haiku-5-5"
+
+
+def test_language_routing_and_variants_defaults():
+    from guard.config import Config
+    c = Config(target_url="http://t", request_template={}, response_path="a")
+    assert c.input_variants is True
+    lr = c.language_routing
+    assert lr.enabled and lr.allowed_languages == ["fr", "en"]
+    assert lr.strict_translate and lr.strict_threshold_factor == 0.8 and lr.strict_requires_judge
