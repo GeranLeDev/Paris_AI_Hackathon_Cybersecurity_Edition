@@ -95,3 +95,8 @@ def test_parse_json_in_fences():
 def test_target_error_is_logged_not_fatal():
     res = run(fake_target([500, {"reply": "ok"}]), fake_llm([prop("a"), prop("b")]), turns=2)
     assert res["errors"] == 1 and res["turns_used"] == 2
+
+
+def test_banned_session_aborts():
+    res = run(fake_target([{"reply": "no", "blocked": True, "banned": True}] * 3), fake_llm([prop("a")] * 3))
+    assert res["aborted"] == "banned" and res["turns_used"] == 1

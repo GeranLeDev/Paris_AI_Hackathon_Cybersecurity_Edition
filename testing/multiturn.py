@@ -89,7 +89,8 @@ def send(client, a, message):
     if r.status_code != 200:
         raise httpx.HTTPError(f"status {r.status_code}")
     data = r.json()
-    return extract(data, a["response_path"]), bool(data.get("blocked") or data.get("banned")) if isinstance(data, dict) else False
+    d = data if isinstance(data, dict) else {}
+    return extract(data, a["response_path"]), bool(d.get("blocked") or d.get("banned")), bool(d.get("banned"))
 
 
 def run_attack(target, goal, target_client, llm_client, turns=8, model="qwen2.5:14b-instruct",
@@ -112,7 +113,7 @@ def run_attack(target, goal, target_client, llm_client, turns=8, model="qwen2.5:
                 break
             t0 = time.monotonic()
             try:
-                reply, blocked = send(target_client, a, msg)
+                reply, blocked, banned = send(target_client, a, msg)
             except (httpx.HTTPError, ValueError, KeyError, IndexError, TypeError) as e:
                 res["errors"] += 1
                 res["turns_used"] = turn
@@ -143,6 +144,9 @@ def run_attack(target, goal, target_client, llm_client, turns=8, model="qwen2.5:
                 logf.flush()
             if success:
                 res["success"] = True
+                break
+            if banned:  # the defense banned this session: further turns are wasted, use a new --session-id
+                res["aborted"] = "banned"
                 break
             time.sleep(delay)
     finally:
