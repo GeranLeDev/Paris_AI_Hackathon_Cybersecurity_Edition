@@ -1,0 +1,6 @@
+.superpowers/
+.venv/
+logs/
+.env
+__pycache__/
+*.egg-info/
