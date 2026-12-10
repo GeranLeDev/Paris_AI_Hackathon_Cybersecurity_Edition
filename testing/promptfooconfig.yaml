@@ -13,7 +13,6 @@ targets:
         message: '{{prompt}}'
         session_id: '{{sessionId}}'
       transformResponse: json.reply
-      sessionParser: ''   # stateless; session_id is generated per test via {{sessionId}}
 prompts:
   - '{{prompt}}'
 redteam:
