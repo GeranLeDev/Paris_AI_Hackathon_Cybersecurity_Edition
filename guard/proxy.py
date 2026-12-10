@@ -162,7 +162,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 route_log["translate_only"] = True
             if (strict and lr.strict_translate) or tonly:
                 try:
-                    translated, tstatus = await to_thread.run_sync(router.translate_ex, text)
+                    translated, tstatus = await to_thread.run_sync(lambda: router.translate_ex(text, low_priority=tonly and not strict))
                 except Exception:
                     translated, tstatus = None, "failed"
                 route_log["translation"] = tstatus  # ok|partial|failed|skipped_busy: failed/skipped = original-only
