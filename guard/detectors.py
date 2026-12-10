@@ -71,30 +71,52 @@ def make_chunker(tok, max_length: int):
     return chunk
 
 
-def _build_pipeline(model_id: str, max_length: int = 512):
+def _build_pipeline(model_id: str, max_length: int = 512, device: str = "cpu"):
     from transformers import pipeline  # lazy: optional extra "pg"
+    from guard.device import resolve_device, run_with_fallback  # session-context
 
-    pipe = pipeline("text-classification", model=model_id, truncation=True,
-                    max_length=max_length, top_k=None, trust_remote_code=False)
+    def load(dev: str):
+        return pipeline("text-classification", model=model_id, truncation=True,
+                        max_length=max_length, top_k=None, trust_remote_code=False, device=dev)
+
+    state = {"dev": resolve_device(device)}
+    try:
+        pipe = load(state["dev"])
+    except Exception as e:
+        if state["dev"] == "cpu":
+            raise
+        log.warning("detector %s: %s load failed (%s), falling back to cpu", model_id, state["dev"], e)
+        state["dev"] = "cpu"
+        pipe = load("cpu")
+    holder = {"pipe": pipe}
+
+    def to_cpu():
+        holder["pipe"] = load("cpu")
 
     def classify(chunks: list[str]) -> list[float]:
-        out = pipe(chunks)
+        out = run_with_fallback(state, lambda: holder["pipe"](chunks), to_cpu)
+        classify.device = state["dev"]
         return [labels_to_injection_score(r if isinstance(r, list) else [r]) for r in out]
 
     classify.chunk = make_chunker(pipe.tokenizer, max_length)
+    classify.device = state["dev"]
     return classify
 
 
 class ClassifierDetector:
     def __init__(self, model_id: str, threshold: float, max_length: int = 512,
-                 name: str = "prompt_guard", classifier=None, classifier_factory=None):
+                 name: str = "prompt_guard", classifier=None, classifier_factory=None,
+                 device: str = "cpu"):
         self.model_id = model_id
         self.threshold = threshold
         self.max_length = max_length
         self.name = name
         self._classifier = classifier
-        self._factory = classifier_factory or (lambda: _build_pipeline(model_id, max_length))
+        self._factory = classifier_factory or (lambda: _build_pipeline(model_id, max_length, device))
         self._failed = False
+
+    def device_used(self) -> str:
+        return getattr(self._classifier, "device", "cpu")
 
     def _get(self):
         if self._classifier is None and not self._failed:

@@ -12,7 +12,7 @@ def build_layers(cfg) -> list:
     layers = []
     from guard.detectors import ClassifierDetector
     for d in cfg.effective_detectors():  # loaded once at startup (see startup_lines)
-        layers.append(ClassifierDetector(d.model, d.threshold, d.max_length, d.name))
+        layers.append(ClassifierDetector(d.model, d.threshold, d.max_length, d.name, device=cfg.device))  # session-context
     if cfg.layers.haiku:
         from guard.detectors import HaikuScreen
         layers.append(HaikuScreen(cfg.haiku_model, cfg.fail_closed, timeout_s=cfg.haiku_timeout_s))
@@ -92,6 +92,16 @@ def startup_lines(cfg, layers=(), router=None, judge=None) -> list[str]:
     else:
         from guard.output_filter import _get_presidio
         lines.append("presidio: on" if _get_presidio() else "presidio: unavailable (skipped)")
+    # --- session-context: device and session window lines ---
+    used = [f"{l.name}={l.device_used()}" for l in layers if hasattr(l, "device_used") and l._get() is not None]
+    tr = getattr(getattr(router, "translator", None), "device_used", None)
+    if tr is not None and router.translator.available():
+        used.append(f"translator={tr()}")
+    lines.append(f"device: {cfg.device}" + (f" ({', '.join(used)})" if used else ""))
+    sw = cfg.session_window
+    lines.append(f"session_window: on (messages {sw.messages}, replies {sw.replies}, max_chars {sw.max_chars}, "
+                 f"ttl {sw.ttl_s:g}s, max_sessions {sw.max_sessions})" if sw.enabled else "session_window: off")
+    # --- end session-context ---
     return lines
 
 
@@ -106,8 +116,9 @@ def main():
     layers = build_layers(cfg)
     router = None
     if cfg.language_routing.enabled:
+        from guard.device import DeviceTranslator  # session-context
         from guard.language import LanguageRouter
-        router = LanguageRouter(cfg.language_routing)
+        router = LanguageRouter(cfg.language_routing, translator=DeviceTranslator(cfg.device))
     judge = build_judge(cfg)
     for line in startup_lines(cfg, layers, router=router, judge=judge):
         print(line, flush=True)

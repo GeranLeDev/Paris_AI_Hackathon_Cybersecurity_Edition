@@ -71,8 +71,9 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
     # --- language routing: router built once (lazy model loads) ---
     lr = cfg.language_routing
     if router is None and lr.enabled:
+        from guard.device import DeviceTranslator  # session-context
         from guard.language import LanguageRouter
-        router = LanguageRouter(lr)
+        router = LanguageRouter(lr, translator=DeviceTranslator(cfg.device))
     # --- end language routing ---
 
     # --- session-context: bounded per-session memory (messages not blocked, replies sent) ---
