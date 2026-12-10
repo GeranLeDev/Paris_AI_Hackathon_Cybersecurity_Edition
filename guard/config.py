@@ -22,6 +22,18 @@ class DetectorSpec(BaseModel):
     enabled: bool = True
 
 
+class OutputJudgeSpec(BaseModel):
+    enabled: bool = False
+    backend: Literal["ollama", "anthropic"] = "ollama"
+    model: str | None = None
+    fail_closed: bool = True
+    timeout_s: float = Field(5.0, gt=0)
+    hint: str = ""
+
+    def model_name(self) -> str:
+        return self.model or ("llama3.2:3b" if self.backend == "ollama" else "claude-haiku-5-5")
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -37,6 +49,7 @@ class Config(BaseModel):
     prompt_guard_threshold: float = 0.5
     detectors: list[DetectorSpec] = []
     detector_mode: Literal["any", "all"] = "any"
+    output_judge: OutputJudgeSpec = OutputJudgeSpec()
     haiku_model: str = "claude-haiku-5-5"
     haiku_timeout_s: float = 5.0
     fail_closed: bool = False

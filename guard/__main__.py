@@ -19,6 +19,17 @@ def build_layers(cfg) -> list:
     return layers
 
 
+def build_judge(cfg):
+    o = cfg.output_judge
+    if not o.enabled:
+        return None
+    from guard.llm import make_backend
+    from guard.output_judge import OutputJudge
+    kw = {"timeout_s": o.timeout_s}
+    backend = make_backend(o.backend, model=o.model_name(), **kw)
+    return OutputJudge(backend, fail_closed=o.fail_closed)
+
+
 def load_env() -> None:
     load_dotenv(find_dotenv(usecwd=True), override=False)
 
@@ -51,6 +62,15 @@ def startup_lines(cfg, layers=()) -> list[str]:
         lines.append("haiku: on (ANTHROPIC_API_KEY set)")
     else:
         lines.append("haiku: DEGRADED - no API key" + ("" if cfg.fail_closed else " (fails open)"))
+    o = cfg.output_judge
+    if not o.enabled:
+        lines.append("output_judge: off")
+    elif o.backend == "anthropic" and not (os.environ.get("ANTHROPIC_API_KEY")
+                                           or os.environ.get("ANTHROPIC_AUTH_TOKEN")):
+        lines.append("output_judge: DEGRADED - no API key"
+                     + (" (blocks all replies)" if o.fail_closed else " (fails open)"))
+    else:
+        lines.append(f"output_judge: on ({o.backend} {o.model_name()})")
     lines.append(f"output_filter: {'on' if cfg.layers.output_filter else 'off'}")
     if not cfg.layers.presidio:
         lines.append("presidio: off")
@@ -71,7 +91,7 @@ def main():
     layers = build_layers(cfg)
     for line in startup_lines(cfg, layers):
         print(line, flush=True)
-    uvicorn.run(create_app(cfg, layers), host=a.host, port=a.port)
+    uvicorn.run(create_app(cfg, layers, judge=build_judge(cfg)), host=a.host, port=a.port)
 
 
 if __name__ == "__main__":
