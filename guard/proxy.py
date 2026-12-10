@@ -126,7 +126,11 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
 
         text = normalize(body.message)
         # --- multi-detector: classifier detectors (any/all), every verdict logged ---
-        extra_texts = variants(text)[1:] if cfg.input_variants else []  # spaced/leet renderings
+        variants_error = False
+        try:
+            extra_texts = variants(text)[1:] if cfg.input_variants else []  # spaced/leet renderings
+        except Exception:
+            extra_texts, variants_error = [], True  # fail closed, like detector errors
         # --- language routing: strict path = lower thresholds, score the EN translation, force judge ---
         factor, force_judge = 1.0, False
         if router is not None:
@@ -150,8 +154,14 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                         translated = None
                     route_log["translation"] = "ok" if translated else "failed"  # failed: original-only scoring
                     if translated:
-                        extra_texts = [*extra_texts, *(variants(translated) if cfg.input_variants else [translated])]
+                        try:
+                            extra_texts = [*extra_texts, *(variants(translated) if cfg.input_variants else [translated])]
+                        except Exception:
+                            variants_error = True
         # --- end language routing ---
+        if variants_error:
+            rec(Verdict(True, "variants", "layer_error", 1.0))
+            return await refuse()
         cls_verdicts = []
         det_error = False
         for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):

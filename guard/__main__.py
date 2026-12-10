@@ -33,6 +33,22 @@ def build_judge(cfg):
     return OutputJudge(backend, fail_closed=o.fail_closed)
 
 
+def ollama_reachable(base_url: str, timeout: float = 1.0) -> bool:
+    import httpx
+    try:
+        return httpx.get(base_url.rstrip("/") + "/api/tags", timeout=timeout).status_code == 200
+    except Exception:
+        return False
+
+
+def apply_torch_threads(cfg, torch_mod=None) -> None:
+    if cfg.torch_threads is None:
+        return
+    if torch_mod is None:
+        import torch as torch_mod
+    torch_mod.set_num_threads(cfg.torch_threads)
+
+
 def load_env() -> None:
     load_dotenv(find_dotenv(usecwd=True), override=False)
 
@@ -74,6 +90,12 @@ def startup_lines(cfg, layers=(), router=None, judge=None) -> list[str]:
                      + (" (blocks all replies)" if o.fail_closed else " (fails open)"))
     else:
         lines.append(f"output_judge: on ({o.backend} {o.model_name()})")
+    base = getattr(getattr(judge, "backend", None), "base_url", None)
+    if judge is not None and o.backend == "ollama" and base and not ollama_reachable(base):
+        scope = "every reply" if o.enabled else "every strict-route reply"
+        lines.append(f"WARNING: ollama unreachable at {base}: output_judge fail_closed={o.fail_closed} "
+                     + (f"will block {scope} as judge_unavailable" if o.fail_closed
+                        else "will let replies through unjudged"))
     lines.append(f"input_variants: {'on' if cfg.input_variants else 'off'}")
     lr = cfg.language_routing
     if not lr.enabled:
@@ -103,6 +125,7 @@ def main():
     a = p.parse_args()
     load_env()
     cfg = load_config(a.config)
+    apply_torch_threads(cfg)
     layers = build_layers(cfg)
     router = None
     if cfg.language_routing.enabled:

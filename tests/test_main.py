@@ -143,3 +143,42 @@ def test_build_judge_forced_for_strict_when_buildable(monkeypatch):
     assert m.build_judge(cfg(output_judge={"backend": "anthropic"})) is None  # no key: not buildable
     monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
     assert m.build_judge(cfg(output_judge={"backend": "anthropic"})) is not None
+
+
+def test_startup_warns_when_ollama_unreachable(monkeypatch):
+    monkeypatch.setattr(m, "ollama_reachable", lambda url, timeout=1.0: False)
+    j = m.build_judge(cfg())
+    lines = m.startup_lines(cfg(), router=FakeRouter(True), judge=j)
+    w = [l for l in lines if l.startswith("WARNING: ollama unreachable")]
+    assert w and "judge_unavailable" in w[0] and "fail_closed" in w[0]
+
+
+def test_startup_ollama_reachable_no_warning(monkeypatch):
+    monkeypatch.setattr(m, "ollama_reachable", lambda url, timeout=1.0: True)
+    j = m.build_judge(cfg())
+    lines = m.startup_lines(cfg(), router=FakeRouter(True), judge=j)
+    assert not any("ollama unreachable" in l for l in lines)
+
+
+def test_no_ping_without_ollama_judge(monkeypatch):
+    def boom(url, timeout=1.0):
+        raise AssertionError("pinged")
+    monkeypatch.setattr(m, "ollama_reachable", boom)
+    m.startup_lines(cfg(language_routing={"enabled": False}), judge=None)
+
+
+def test_ollama_reachable_handles_errors():
+    assert m.ollama_reachable("http://127.0.0.1:1", timeout=0.2) is False
+
+
+def test_torch_threads_applied():
+    calls = []
+
+    class T:
+        @staticmethod
+        def set_num_threads(n):
+            calls.append(n)
+    m.apply_torch_threads(cfg(), torch_mod=T)
+    assert calls == []
+    m.apply_torch_threads(cfg(torch_threads=2), torch_mod=T)
+    assert calls == [2]
