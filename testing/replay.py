@@ -26,8 +26,8 @@ def load_messages(path: str, only_blocked: bool = False) -> list[str]:
     return list(seen)
 
 
-def _post(client, target, message, sid, headers, wait_s):
-    body = {"message": message, "session_id": sid}
+def _post(client, target, message, sid, headers, wait_s, body=None):
+    body = body if body is not None else {"message": message, "session_id": sid}
     r = client.post(target, json=body, headers=headers)
     if r.status_code == 429:
         time.sleep(wait_s)
