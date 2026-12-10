@@ -40,6 +40,7 @@ class LanguageRouting(BaseModel):
     strict_translate: bool = True
     strict_threshold_factor: float = Field(0.8, gt=0, le=1)
     strict_requires_judge: bool = True
+    translate_budget_s: float = Field(3.0, gt=0)
 
 
 class Config(BaseModel):
@@ -59,6 +60,7 @@ class Config(BaseModel):
     detector_mode: Literal["any", "all"] = "any"
     output_judge: OutputJudgeSpec = OutputJudgeSpec()
     input_variants: bool = True
+    torch_threads: int | None = Field(None, ge=1)  # None = torch default
     language_routing: LanguageRouting = LanguageRouting()
     haiku_model: str = "claude-haiku-5-5"
     haiku_timeout_s: float = 5.0
