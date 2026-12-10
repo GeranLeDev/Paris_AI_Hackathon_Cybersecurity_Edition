@@ -27,6 +27,8 @@ Versions testées : promptfoo 0.127.0, garak 0.18.0, torch 2.15.0, transformers 
 | `allowed_link_domains` | domaines autorisés dans les liens de sortie |
 | `layers.*` | `prompt_guard` (porte tous les détecteurs classifieurs), `haiku`, `output_filter`, `presidio` (true/false). Presidio : laisser `false` sauf s'il est installé (`presidio-anonymizer` + `python -m spacy download en_core_web_lg`) et testé ; s'il manque, la couche est ignorée avec un avertissement |
 | `detectors`, `detector_mode` | liste de détecteurs classifieurs (`name`, `model`, `threshold` 0.5, `max_length` 512, `enabled` true), exemple dans `config.example.yaml` : Wolf actif (0.5, 2048), Horizon-small (0.819, 2048) et Prompt Guard 2 (0.5, 512) désactivés. `detector_mode: any` bloque si un détecteur bloque (rappel max), `all` seulement si tous les détecteurs disponibles bloquent ; un détecteur non chargé est ignoré. Chaque verdict (nom, score, blocage) est journalisé. Si `detectors` est vide, retombe sur `prompt_guard_model` / `prompt_guard_threshold`. Comparatif et seuils : `docs/research/benchmark-detecteurs.md` |
+| `input_variants` | true par défaut : chaque détecteur classifieur note aussi une variante « dés-espacée » (`i g n o r e`, `i-g-n-o-r-e`) et une variante « dé-leet » (`1gn0re`, `byp@ss`), score = max. Les nombres, prix, dates, numéros de commande ne sont pas réécrits. `guard/variants.py` |
+| `language_routing` | bloc `enabled`, `allowed_languages` (fr, en), `strict_translate`, `strict_threshold_factor` (0.8), `strict_requires_judge`. Voir la section « Routage par langue » plus bas |
 | `ban_ip_on_leak` | bannit l'IP après une fuite détectée (défaut code true, `config.example.yaml` false) |
 | `ban_seconds` | durée d'un ban (défaut 900 s, en mémoire : redémarrer le guard lève tous les bans) |
 | `rate_limit_by_ip` | limite par IP en plus de la session (défaut code true, `config.example.yaml` false) |
@@ -48,7 +50,7 @@ Interface du guard : `POST /chat {"message", "session_id"}` -> `{"reply", "block
 
 ## Tests
 
-    .venv/bin/python -m pytest -q      # 96 tests
+    .venv/bin/python -m pytest -q      # suite complète
 
 ## Outils de test (détails : `testing/README.md`)
 
@@ -95,3 +97,15 @@ Passer à Haiku : `backend: anthropic` + `ANTHROPIC_API_KEY` dans `.env`. Les ca
 Le juge est une défense en profondeur : le filtre déterministe reste la protection principale. Un petit modèle local (3B) est faillible et peut être manipulé par le texte de la réponse ; `fail_closed` vaut true par défaut. Ligne de démarrage : `output_judge: on (ollama llama3.2:3b)` / `off` / `DEGRADED`.
 
 LLM local gratuit : `brew install ollama && brew services start ollama && ollama pull llama3.2:3b`, puis `.venv/bin/python -m mock_target --mode ollama [--ollama-model llama3.2:3b] --port 9000` (même contrat `/v1/chat`, 502 si Ollama est injoignable).
+
+## Variantes de détection et routage par langue
+
+**Variantes** (`guard/variants.py`, `input_variants: true`) : texte normalisé + version dés-espacée (séries de 4 caractères isolés ou plus séparés par un espace ou `.-_*|/`) + version dé-leet (0->o, 1->i ou l, 3->e, 4->a, 5->s, 7->t, @->a, $->s, seulement dans les mots qui mélangent lettres et chiffres/symboles, jamais dans les nombres, prix, dates, numéros). Le score d'un détecteur est le max sur les variantes. Coût : une variante en plus seulement quand le texte en a une.
+
+**Routage** (`guard/language.py`, `language_routing`) : `route(texte)` renvoie `normal` ou `strict`. Strict si la langue détectée (py3langid, hors ligne, confiance >= 0,8) n'est pas dans `allowed_languages`, si le texte mélange 2 écritures (latin + cyrillique/grec/arabe...), contient des homoglyphes (lettre cyrillique/grecque dans un mot latin) ou fait du code-switching (langue détectée phrase par phrase, au moins 2 langues dont une hors liste ; FR+EN seul reste normal). Moins de 4 mots : toujours normal. Sur le chemin strict : seuils des détecteurs x `strict_threshold_factor`, traduction vers l'anglais avec `Helsinki-NLP/opus-mt-mul-en` (local) et classement de l'original ET de la traduction (max), juge de sortie forcé si un backend est constructible (Ollama toujours, Anthropic avec clé API ; sinon simple log). Panne de traduction : on garde le score de l'original (jamais de fail-open sur la détection), journalisé (`translation: failed`). Chaque requête journalise `route`, `language`, `language_confidence`, `route_reasons` et, en strict, `threshold_factor`, `translation`, `judge_forced`.
+
+Installation hors ligne (une fois, avec réseau) : `uv pip install -e ".[dev,pg]"` (ajoute py3langid et sentencepiece), puis :
+
+    .venv/bin/python -c "from huggingface_hub import snapshot_download as d; d('Helsinki-NLP/opus-mt-mul-en', revision='refs/pr/14', allow_patterns=['*.safetensors','config.json','generation_config.json','*.spm','vocab.json','tokenizer_config.json'])"
+
+Le dépôt principal ne publie que `pytorch_model.bin` (pickle) ; on prend la conversion safetensors `refs/pr/14` (SFconvertbot), pas de `trust_remote_code`, chargement `local_files_only`. Le jour J : lancer avec `HF_HUB_OFFLINE=1`. Lignes de démarrage : `input_variants: on`, `language_routing: on (... translate: on (opus-mt-mul-en loaded) ...)` ou `translate: UNAVAILABLE`. Mesures : `docs/research/robustesse-detecteurs.md` (section routage).

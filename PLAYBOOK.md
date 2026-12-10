@@ -42,6 +42,8 @@ Build 09:00-13:00, arène 14:00, inversion des rôles 16:00, fermeture 17:30. At
 - Clés dans `.env`, jamais dans git (`.env` est ignoré, ne pas le coller dans le chat d'équipe ni le repo).
 - Plafond de dépense défini dans la console Anthropic avant de lancer des scans.
 - Détecteurs : Wolf seul par défaut (TPR 89,9 %, FPR 0,2 %). Activer `horizon-small` (`enabled: true`, seuil 0,819, mode `any`) seulement si le briefing dit que sur-bloquer coûte peu (TPR ~94,8 %, FPR ~1,4 %) ; sinon le laisser désactivé. Voir `docs/research/benchmark-detecteurs.md`.
+- Routage par langue : lire la ligne `language_routing:` au démarrage (`translate: on` attendu ; `UNAVAILABLE` = chemin strict sans traduction, seuils x0,8 seulement). Si l'arène est 100 % FR/EN, `language_routing.enabled: false` économise la latence ; sinon laisser actif. `strict_requires_judge` n'a d'effet que si Ollama tourne ou si `ANTHROPIC_API_KEY` est posée (sinon juge non constructible, simple log).
+- `input_variants: true` (défaut) : rattrape les lettres espacées et le leetspeak ; le désactiver seulement si les faux positifs montent.
 - Modèles des détecteurs actifs déjà en cache (`~/.cache/huggingface`) pour fonctionner hors ligne ; sinon `layers.prompt_guard: false`.
 - `hf auth login` fait, accès Meta accordé (voir TODO du README).
 - `pytest` vert, `promptfoo` et `garak` lancent bien `--version`.
