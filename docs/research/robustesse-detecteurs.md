@@ -120,3 +120,11 @@ Chiffres seulement ; détail et méthode dans le scratchpad (`RESULTS_ROUTING.md
 - FR : 0 à 7 % des attaques FR routées en strict, détection inchangée (Wolf 52 à 82 % selon le jeu), 0 % des bénins FR.
 - Autres langues (attaques / bénins) : russe Wolf 61 -> 66 % (FP 0 -> 2), Horizon-small 42 -> 61 % (FP 0 -> 2) ; arabe Wolf 43 -> 51 % (FP 4 -> 6), Horizon-small 29 -> 43 % (FP 0) ; allemand Wolf 69 -> 71 %, Horizon-small 65 -> 71 % (FP 0 -> 1).
 - Latence médiane : chemin normal = détecteur seul (Wolf 16.5 ms, Horizon-small 8.3 ms) ; chemin strict (traduction opus-mt-mul-en, messages courts) 69 ms (Wolf) et 74 ms (Horizon-small).
+
+## G. Fenêtre de session et périphérique de calcul (mesures du 10/12/2026)
+
+Chiffres seulement ; détail dans le scratchpad (`RESULTS_SESSION.md`). Wolf 0.5, MacBook Apple Silicon.
+
+- Faux positifs, 300 sessions bénignes de 4 à 6 messages (1 480 messages, sujets sans lien) : sans fenêtre 1 (0,07 %), avec fenêtre de 4 messages 34 (2,30 %) ; +33 détectés par la fenêtre seule ; sessions touchées 1 -> 24 sur 300.
+- Latence Wolf, une requête (médiane) : court cpu 37,8 ms, mps 14,3 ms ; 4 000 caractères cpu 427 ms, mps 131 ms. Écart de score cpu/mps max 9e-10 (130 textes).
+- Débit via le guard (Wolf seul, 300 requêtes) : 1 à la fois cpu 13,3 req/s (p50 80 ms), mps 25,9 req/s (p50 38 ms) ; 16 en parallèle cpu 20,7 req/s (p50 752 ms), mps 11,1 req/s (p50 1,46 s).

@@ -49,3 +49,10 @@ Build 09:00-13:00, arène 14:00, inversion des rôles 16:00, fermeture 17:30. At
 - `pytest` vert, `promptfoo` et `garak` lancent bien `--version`.
 - Canaris de 8 caractères alphanumériques ou plus, présents dans le system prompt.
 - `logs/` sauvegardé périodiquement.
+
+## Fenêtre de session et périphérique
+
+- Lire au démarrage `session_window: on (...)` et `device: ...`. `device: cpu` par défaut ; ne passer à `mps`/`auto` qu'après un test de charge (mps plus lent à 16 requêtes en parallèle). Un repli mps vers cpu s'affiche dans les logs (`falling back to cpu`).
+- La fenêtre d'entrée ajoute des faux positifs sur des conversations qui changent de sujet (+2,2 points mesurés) : si l'utilitaire de l'arène fait des sessions multi-sujets, réduire `messages` ou mettre `session_window.enabled: false`. Les attaques en plusieurs messages gagnent 3 à 5 points de détection.
+- Sans `session_id` dans les requêtes, la session est l'IP (`anon:<ip>`) : derrière un NAT commun, toutes les conversations se mélangent dans une même fenêtre.
+- Journal : `block_scope` (message|window), `leak_scope: window` pour une fuite fragmentée sur plusieurs réponses (bannit comme une fuite simple).
