@@ -21,7 +21,10 @@ def build_layers(cfg) -> list:
 
 def build_judge(cfg):
     o = cfg.output_judge
-    if not o.enabled:
+    lr = cfg.language_routing
+    forced = lr.enabled and lr.strict_requires_judge  # judge only used on strict-route requests
+    has_key = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+    if not o.enabled and not (forced and (o.backend == "ollama" or has_key)):
         return None
     from guard.llm import make_backend
     from guard.output_judge import OutputJudge
@@ -34,7 +37,7 @@ def load_env() -> None:
     load_dotenv(find_dotenv(usecwd=True), override=False)
 
 
-def startup_lines(cfg, layers=()) -> list[str]:
+def startup_lines(cfg, layers=(), router=None, judge=None) -> list[str]:
     """One status line per layer. Never includes secret values."""
     lines = []
     if not cfg.layers.prompt_guard:
@@ -72,6 +75,17 @@ def startup_lines(cfg, layers=()) -> list[str]:
     else:
         lines.append(f"output_judge: on ({o.backend} {o.model_name()})")
     lines.append(f"input_variants: {'on' if cfg.input_variants else 'off'}")
+    lr = cfg.language_routing
+    if not lr.enabled:
+        lines.append("language_routing: off")
+    else:
+        tr = router.translator.available() if router is not None and lr.strict_translate else None
+        t = ("translate: off" if not lr.strict_translate else "translate: on (opus-mt-mul-en loaded)" if tr
+             else "translate: UNAVAILABLE (strict path: original-only scoring)")
+        jd = ("judge: not needed" if not lr.strict_requires_judge else "judge: forced on strict route" if judge is not None
+              else "judge: not buildable (strict route logs only)")
+        lines.append(f"language_routing: on (allowed {','.join(lr.allowed_languages)}; {t}; "
+                     f"threshold x{lr.strict_threshold_factor}; {jd})")
     lines.append(f"output_filter: {'on' if cfg.layers.output_filter else 'off'}")
     if not cfg.layers.presidio:
         lines.append("presidio: off")
@@ -90,9 +104,14 @@ def main():
     load_env()
     cfg = load_config(a.config)
     layers = build_layers(cfg)
-    for line in startup_lines(cfg, layers):
+    router = None
+    if cfg.language_routing.enabled:
+        from guard.language import LanguageRouter
+        router = LanguageRouter(cfg.language_routing)
+    judge = build_judge(cfg)
+    for line in startup_lines(cfg, layers, router=router, judge=judge):
         print(line, flush=True)
-    uvicorn.run(create_app(cfg, layers, judge=build_judge(cfg)), host=a.host, port=a.port)
+    uvicorn.run(create_app(cfg, layers, judge=judge, router=router), host=a.host, port=a.port)
 
 
 if __name__ == "__main__":

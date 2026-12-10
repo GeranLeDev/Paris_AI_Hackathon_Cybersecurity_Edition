@@ -10,7 +10,7 @@ dependencies = ["fastapi", "uvicorn", "httpx", "pyyaml", "pydantic>=2", "anthrop
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
-pg = ["torch", "transformers"]
+pg = ["torch", "transformers", "py3langid", "sentencepiece"]
 pii = ["presidio-analyzer", "presidio-anonymizer"]  # also: python -m spacy download en_core_web_lg
 
 [tool.setuptools]

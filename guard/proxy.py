@@ -60,12 +60,19 @@ def client_ip(request: Request, trust_xff: bool) -> str:
 
 
 def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransport | None = None,
-               judge=None) -> FastAPI:
+               judge=None, router=None) -> FastAPI:
     app = FastAPI()
     sid_limiter = RateLimiter(cfg.rate_limit_per_min)
     ip_limiter = RateLimiter(cfg.rate_limit_per_min)
     banned: dict[str, float] = {}  # "sid:<id>" / "ip:<addr>" -> monotonic expiry
     template = copy.deepcopy(cfg.request_template)
+
+    # --- language routing: router built once (lazy model loads) ---
+    lr = cfg.language_routing
+    if router is None and lr.enabled:
+        from guard.language import LanguageRouter
+        router = LanguageRouter(lr)
+    # --- end language routing ---
 
     oj = cfg.output_judge
     judge_hint = oj.hint
@@ -88,12 +95,14 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         sid = body.session_id or f"anon:{ip}"
         verdicts: list[dict] = []
         state = {"blocked": False}
+        route_log: dict = {}  # language routing fields, merged into the log event
 
         async def finish(status: int, payload: dict, **extra):
             event = {
                 "session_id": sid, "ip": ip, "message": body.message[:cfg.max_message_chars],
                 "verdicts": verdicts, "blocked": state["blocked"], "reply": payload.get("reply", ""),
-                "status": status, "latency_ms": round((time.perf_counter() - t0) * 1000, 1), **extra,
+                "status": status, "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                **route_log, **extra,
             }
             await to_thread.run_sync(log_event, cfg.log_path, event)
             return JSONResponse(payload, status_code=status)
@@ -118,11 +127,36 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         text = normalize(body.message)
         # --- multi-detector: classifier detectors (any/all), every verdict logged ---
         extra_texts = variants(text)[1:] if cfg.input_variants else []  # spaced/leet renderings
+        # --- language routing: strict path = lower thresholds, score the EN translation, force judge ---
+        factor, force_judge = 1.0, False
+        if router is not None:
+            try:
+                info = await to_thread.run_sync(router.analyze, text)
+            except Exception:
+                info = None
+                route_log.update(route="normal", route_reasons=["router_error"])
+            if info is not None:
+                route_log.update(route=info.route, language=info.language,
+                                 language_confidence=round(info.confidence, 3), route_reasons=info.reasons)
+            if info is not None and info.route == "strict":
+                factor = lr.strict_threshold_factor
+                force_judge = lr.strict_requires_judge
+                route_log["threshold_factor"] = factor
+                route_log["judge_forced"] = (judge is not None or "unavailable") if force_judge else False
+                if lr.strict_translate:
+                    try:
+                        translated = await to_thread.run_sync(router.translate, text)
+                    except Exception:
+                        translated = None
+                    route_log["translation"] = "ok" if translated else "failed"  # failed: original-only scoring
+                    if translated:
+                        extra_texts = [*extra_texts, *(variants(translated) if cfg.input_variants else [translated])]
+        # --- end language routing ---
         cls_verdicts = []
         det_error = False
         for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
             try:
-                v = await to_thread.run_sync(partial(det.check, text, extra=extra_texts))
+                v = await to_thread.run_sync(partial(det.check, text, extra=extra_texts, factor=factor))
             except Exception:
                 v = Verdict(True, det.name, "layer_error", 1.0)
                 det_error = True  # fail closed in any AND all mode
@@ -173,7 +207,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                         banned[f"ip:{ip}"] = expiry
                     return await refuse(ban_applied=True)
                 return await refuse()
-        if judge is not None and oj.enabled:
+        if judge is not None and (oj.enabled or force_judge):
             try:
                 with anyio.fail_after(oj.timeout_s):
                     jv = await to_thread.run_sync(judge.check, body.message, reply, judge_hint,
