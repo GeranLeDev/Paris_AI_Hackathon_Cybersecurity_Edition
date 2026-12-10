@@ -97,9 +97,9 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
 
         if len(body.message) > cfg.max_message_chars:
             return await finish(413, {"error": "message_too_long"}, error="too_long")
-        if not (ip_limiter.allow(ip) and sid_limiter.allow(sid)):
+        if not ((not cfg.rate_limit_by_ip or ip_limiter.allow(ip)) and sid_limiter.allow(sid)):
             return await finish(429, {"error": "rate limit exceeded"}, error="rate_limited")
-        if is_banned(f"sid:{sid}") or is_banned(f"ip:{ip}"):
+        if is_banned(f"sid:{sid}") or (cfg.ban_ip_on_leak and is_banned(f"ip:{ip}")):
             return await refuse(error="banned_session")
 
         text = normalize(body.message)
@@ -137,7 +137,8 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 if ov.reason in LEAK_REASONS:
                     day = date.today()
                     banned[f"sid:{sid}"] = day
-                    banned[f"ip:{ip}"] = day
+                    if cfg.ban_ip_on_leak:
+                        banned[f"ip:{ip}"] = day
                     return await refuse(banned=True)
                 return await refuse()
         return await finish(200, {"reply": reply, "blocked": False})

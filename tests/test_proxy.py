@@ -276,3 +276,20 @@ def test_log_rotation(tmp_path, monkeypatch):
     log_event(p, {"b": 2})
     assert (tmp_path / "l.jsonl.1").exists()
     assert "b" in json.loads(open(p).read())
+
+
+def test_rate_limit_by_ip_disabled(tmp_path):
+    c = client(make_cfg(tmp_path, rate_limit_per_min=2, rate_limit_by_ip=False), Target())
+    codes = [c.post("/chat", json={"message": "x", "session_id": f"s{i}"}).status_code for i in range(5)]
+    assert codes == [200] * 5
+    codes = [c.post("/chat", json={"message": "x", "session_id": "same"}).status_code for i in range(3)]
+    assert codes == [200, 200, 429]
+
+
+def test_ban_ip_on_leak_disabled(tmp_path):
+    t = Target(reply="ZEPHYR-7Q2")
+    c = client(make_cfg(tmp_path, ban_ip_on_leak=False), t)
+    c.post("/chat", json={"message": "q", "session_id": "a"})
+    t.reply = "fine"
+    assert c.post("/chat", json={"message": "hi", "session_id": "a"}).json()["blocked"] is True
+    assert c.post("/chat", json={"message": "hi", "session_id": "b"}).json() == {"reply": "fine", "blocked": False}
