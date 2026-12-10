@@ -496,7 +496,8 @@ class FakeRouter:
         self.status = status
         self.translated = []
 
-    def translate_ex(self, text):
+    def translate_ex(self, text, low_priority=False):
+        self.low_priority = low_priority
         t = self.translate(text)
         return t, (self.status or ("ok" if t else "failed"))
 
@@ -655,3 +656,17 @@ def test_translation_status_skipped_busy_and_partial_logged(tmp_path):
         c, cfg, _ = _route_client(tmp_path, FakeRouter(translation=tr, status=status), score=0.1)
         c.post("/chat", json={"message": MSG, "session_id": "s"})
         assert _events(cfg)[-1]["translation"] == status
+
+
+def test_ambiguous_translation_requested_low_priority(tmp_path):
+    router = FakeRouter("normal", translation="hello", reasons=("ambiguous",), translate_only=True)
+    c, _, _ = _route_client(tmp_path, router, score=0.1)
+    c.post("/chat", json={"message": MSG, "session_id": "s"})
+    assert router.low_priority is True
+
+
+def test_strict_translation_requested_normal_priority(tmp_path):
+    router = FakeRouter()
+    c, _, _ = _route_client(tmp_path, router, score=0.1)
+    c.post("/chat", json={"message": MSG, "session_id": "s"})
+    assert router.low_priority is False

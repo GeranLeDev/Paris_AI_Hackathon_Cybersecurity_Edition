@@ -100,6 +100,8 @@ class LanguageRouter:
         self.translator = translator or MarianTranslator(budget_s=getattr(cfg, "translate_budget_s", 3.0))
         self._conc = getattr(cfg, "translate_concurrency", 2)
         self._sem = threading.BoundedSemaphore(self._conc)
+        # ambiguous FR/EN mixes may use at most conc-1 slots: one is always left for strict (foreign) traffic
+        self._low = threading.BoundedSemaphore(self._conc - 1) if self._conc > 1 else None
 
     def _id(self, text: str) -> tuple[str, float]:
         if self._identify is None:
@@ -163,15 +165,24 @@ class LanguageRouter:
             out.reasons.append("ambiguous")
             out.translate_only = True
 
-    def translate_ex(self, text: str) -> tuple[str | None, str]:
-        """(translation, status): ok | partial | failed | skipped_busy (non-blocking concurrency cap)."""
-        if not self._sem.acquire(blocking=False):
-            log.warning("translation skipped: %d concurrent translations running", self._conc)
+    def translate_ex(self, text: str, low_priority: bool = False) -> tuple[str | None, str]:
+        """(translation, status): ok | partial | failed | skipped_busy (non-blocking concurrency cap).
+
+        low_priority (ambiguous FR/EN mixes) can never take the last free slot, so flooding ambiguous
+        messages cannot starve strict-route translations."""
+        if low_priority and (self._low is None or not self._low.acquire(blocking=False)):
             return None, "skipped_busy"
         try:
-            return self.translator.translate_ex(text)
+            if not self._sem.acquire(blocking=False):
+                log.warning("translation skipped: %d concurrent translations running", self._conc)
+                return None, "skipped_busy"
+            try:
+                return self.translator.translate_ex(text)
+            finally:
+                self._sem.release()
         finally:
-            self._sem.release()
+            if low_priority:
+                self._low.release()
 
     def translate(self, text: str) -> str | None:
         return self.translate_ex(text)[0]
