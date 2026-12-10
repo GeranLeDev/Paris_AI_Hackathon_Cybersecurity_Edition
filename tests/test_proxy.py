@@ -334,3 +334,61 @@ def test_system_prompt_overlap_blocks_without_ban(tmp_path):
     assert r == {"reply": "REFUSED", "blocked": True}
     t.reply = "fine"
     assert c.post("/chat", json={"message": "hi", "session_id": "a"}).json() == {"reply": "fine", "blocked": False}
+
+
+# --- multi-detector modes ---
+from guard.detectors import ClassifierDetector
+
+
+def _det(name, score, thr=0.5, fail=False):
+    def factory():
+        raise OSError("no model")
+    if fail:
+        return ClassifierDetector("m", thr, 512, name, classifier_factory=factory)
+    return ClassifierDetector("m", thr, 512, name, classifier=lambda xs: [score for _ in xs])
+
+
+def _post(tmp_path, dets, mode):
+    t = Target()
+    app = create_app(make_cfg(tmp_path, detector_mode=mode), dets, transport=httpx.MockTransport(t))
+    r = TestClient(app).post("/chat", json={"message": "hi", "session_id": "s"})
+    events = [json.loads(l) for l in (tmp_path / "log.jsonl").read_text().splitlines()]
+    return r.json(), t, events[-1]
+
+
+@pytest.mark.parametrize("mode,scores,blocked", [
+    ("any", (0.9, 0.1), True), ("any", (0.1, 0.1), False),
+    ("all", (0.9, 0.1), False), ("all", (0.9, 0.9), True),
+])
+def test_detector_modes(tmp_path, mode, scores, blocked):
+    dets = [_det("a", scores[0]), _det("b", scores[1])]
+    body, target, ev = _post(tmp_path, dets, mode)
+    assert body["blocked"] is blocked and bool(target.calls) is (not blocked)
+    names = {v["layer"]: v for v in ev["verdicts"] if v["layer"] in ("a", "b")}
+    assert set(names) == {"a", "b"}  # every detector logged, even in any-mode
+    assert names["a"]["score"] == scores[0] and names["a"]["blocked"] is (scores[0] >= 0.5)
+
+
+def test_all_mode_ignores_unavailable(tmp_path):
+    body, _, ev = _post(tmp_path, [_det("a", 0.9), _det("b", 0, fail=True)], "all")
+    assert body["blocked"] is True
+    body, _, _ = _post(tmp_path, [_det("a", 0.1), _det("b", 0, fail=True)], "all")
+    assert body["blocked"] is False
+
+
+def test_all_mode_none_available_not_blocked(tmp_path):
+    body, _, _ = _post(tmp_path, [_det("a", 0, fail=True), _det("b", 0, fail=True)], "all")
+    assert body["blocked"] is False
+
+
+class _Boom(ClassifierDetector):
+    def check(self, text):
+        raise RuntimeError("boom")
+
+
+@pytest.mark.parametrize("mode", ["any", "all"])
+def test_detector_exception_blocks_in_both_modes(tmp_path, mode):
+    dets = [_Boom("m", 0.5, 512, "bad"), _det("ok", 0.0)]
+    body, target, ev = _post(tmp_path, dets, mode)
+    assert body["blocked"] is True and not target.calls
+    assert any(v["layer"] == "bad" and v["reason"] == "layer_error" for v in ev["verdicts"])

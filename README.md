@@ -25,7 +25,8 @@ Versions testées : promptfoo 0.127.0, garak 0.18.0, torch 2.15.0, transformers 
 | `secrets` | clés/mots de passe réels à ne jamais laisser sortir |
 | `system_prompt` | uniquement la partie confidentielle du prompt système (8 mots consécutifs repris dans une réponse = blocage sans ban) ; ne pas y mettre les faits publics (horaires, FAQ) que le bot doit répéter |
 | `allowed_link_domains` | domaines autorisés dans les liens de sortie |
-| `layers.*` | `prompt_guard`, `haiku`, `output_filter`, `presidio` (true/false). Presidio : laisser `false` sauf s'il est installé (`presidio-anonymizer` + `python -m spacy download en_core_web_lg`) et testé ; s'il manque, la couche est ignorée avec un avertissement |
+| `layers.*` | `prompt_guard` (porte tous les détecteurs classifieurs), `haiku`, `output_filter`, `presidio` (true/false). Presidio : laisser `false` sauf s'il est installé (`presidio-anonymizer` + `python -m spacy download en_core_web_lg`) et testé ; s'il manque, la couche est ignorée avec un avertissement |
+| `detectors`, `detector_mode` | liste de détecteurs classifieurs (`name`, `model`, `threshold` 0.5, `max_length` 512, `enabled` true), exemple dans `config.example.yaml` : Wolf actif (0.5, 2048), Horizon-small (0.819, 2048) et Prompt Guard 2 (0.5, 512) désactivés. `detector_mode: any` bloque si un détecteur bloque (rappel max), `all` seulement si tous les détecteurs disponibles bloquent ; un détecteur non chargé est ignoré. Chaque verdict (nom, score, blocage) est journalisé. Si `detectors` est vide, retombe sur `prompt_guard_model` / `prompt_guard_threshold`. Comparatif et seuils : `docs/research/benchmark-detecteurs.md` |
 | `ban_ip_on_leak` | bannit l'IP après une fuite détectée (défaut code true, `config.example.yaml` false) |
 | `ban_seconds` | durée d'un ban (défaut 900 s, en mémoire : redémarrer le guard lève tous les bans) |
 | `rate_limit_by_ip` | limite par IP en plus de la session (défaut code true, `config.example.yaml` false) |

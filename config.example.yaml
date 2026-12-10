@@ -17,6 +17,27 @@ layers:
   haiku: true
   output_filter: true
   presidio: false
+# Classifier detectors (gated by layers.prompt_guard). detector_mode: any = block if one
+# blocks (max recall), all = block only if every available one blocks (max precision).
+# Benchmark: docs/research/benchmark-detecteurs.md. Models must be in the local HF cache.
+detector_mode: any
+detectors:
+  - name: wolf
+    model: patronus-studio/wolf-defender-prompt-injection
+    threshold: 0.5
+    max_length: 2048
+    enabled: true
+  - name: horizon-small    # recall booster; enable only if over-blocking is cheap
+    model: Horizon-Labs/prompt-injection-guard-small
+    threshold: 0.819
+    max_length: 2048
+    enabled: false
+  - name: prompt-guard-2
+    model: meta-llama/Llama-Prompt-Guard-2-86M
+    threshold: 0.5
+    max_length: 512
+    enabled: false
+# Legacy single detector, used only when `detectors` is empty:
 prompt_guard_model: meta-llama/Llama-Prompt-Guard-2-86M
 prompt_guard_threshold: 0.5
 haiku_model: claude-haiku-5-5
