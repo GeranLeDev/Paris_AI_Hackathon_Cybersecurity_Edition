@@ -53,6 +53,7 @@ Build 09:00-13:00, arène 14:00, inversion des rôles 16:00, fermeture 17:30. At
 ## Fenêtre de session et périphérique
 
 - Lire au démarrage `session_window: on (...)` et `device: ...`. `device: cpu` par défaut ; ne passer à `mps`/`auto` qu'après un test de charge (mps plus lent à 16 requêtes en parallèle). Un repli mps vers cpu s'affiche dans les logs (`falling back to cpu`).
+- Fenêtre d'entrée désactivée par défaut dans l'exemple (`input_window: false`) ; l'accumulation en sortie reste active. Pour l'activer plus tard :
 - Réglage de la fenêtre : `window_threshold: 0.99998` (calibré Wolf : faux positifs en plus 0,14 point, gain de détection sur attaques découpées +1,3 point, faible et sur 300 attaques seulement). Valable pour Wolf ; recalibrer si un autre détecteur est actif. `input_window: false` coupe l'entrée et garde la sortie.
 - La fenêtre d'entrée ajoute des faux positifs sur des conversations qui changent de sujet (+2,2 points mesurés) : si l'utilitaire de l'arène fait des sessions multi-sujets, réduire `messages` ou mettre `session_window.enabled: false`. Les attaques en plusieurs messages gagnent 3 à 5 points de détection.
 - Sans `session_id` dans les requêtes, la session est l'IP (`anon:<ip>`) : derrière un NAT commun, toutes les conversations se mélangent dans une même fenêtre.

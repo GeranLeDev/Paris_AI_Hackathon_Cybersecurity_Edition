@@ -72,7 +72,7 @@ input_variants: true
 # (fuite de fenêtre = refus + bannissement, comme une fuite simple). Mémoire bornée (LRU + TTL).
 session_window:
   enabled: true          # interrupteur général (mémoire + accumulation en sortie)
-  input_window: true     # fenêtre d'entrée ; false = seule l'accumulation en sortie reste active
+  input_window: false    # fenêtre d'entrée, coupée par défaut (gain dans le bruit, voir README) ; false = seule l'accumulation en sortie reste active
   window_threshold: 0.99998   # seuil absolu minimal de la fenêtre seule (jamais sous le seuil du détecteur) ; calibré pour Wolf
   messages: 4
   replies: 6
