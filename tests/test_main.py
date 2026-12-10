@@ -57,3 +57,14 @@ def test_host_flag(monkeypatch, tmp_path):
     monkeypatch.setattr("sys.argv", ["guard", "--config", str(p), "--host", "0.0.0.0", "--port", "8123"])
     m.main()
     assert seen == {"host": "0.0.0.0", "port": 8123}
+
+
+def test_startup_lines_per_detector():
+    from guard.detectors import ClassifierDetector
+    c = cfg(detectors=[{"name": "wolf", "model": "w"}, {"name": "hz", "model": "h"}])
+    ok = ClassifierDetector("w", 0.5, 512, "wolf", classifier=lambda xs: [0.0])
+    bad = ClassifierDetector("h", 0.8, 512, "hz", classifier_factory=lambda: (_ for _ in ()).throw(OSError("x")))
+    lines = m.startup_lines(c, [ok, bad])
+    assert any(l.startswith("detector wolf: on") and "w" in l for l in lines)
+    assert any(l.startswith("detector hz: unavailable") for l in lines)
+    assert not any(l.startswith("prompt_guard") for l in lines)

@@ -1,6 +1,8 @@
 import yaml
 import re
 
+from typing import Literal
+
 from pydantic import BaseModel, field_validator
 
 
@@ -9,6 +11,15 @@ class Layers(BaseModel):
     haiku: bool = True
     output_filter: bool = True
     presidio: bool = False
+
+
+# --- multi-detector: classifier detector specs ---
+class DetectorSpec(BaseModel):
+    name: str
+    model: str
+    threshold: float = 0.5
+    max_length: int = 512
+    enabled: bool = True
 
 
 class Config(BaseModel):
@@ -24,6 +35,8 @@ class Config(BaseModel):
     layers: Layers = Layers()
     prompt_guard_model: str = "meta-llama/Llama-Prompt-Guard-2-86M"
     prompt_guard_threshold: float = 0.5
+    detectors: list[DetectorSpec] = []
+    detector_mode: Literal["any", "all"] = "any"
     haiku_model: str = "claude-haiku-5-5"
     haiku_timeout_s: float = 5.0
     fail_closed: bool = False
@@ -43,6 +56,18 @@ class Config(BaseModel):
             if len(re.sub(r"[^A-Za-z0-9]", "", c)) < 8:
                 raise ValueError(f"canary {c!r} needs at least 8 alphanumeric characters")
         return v
+
+
+    # --- multi-detector ---
+    def effective_detectors(self) -> list[DetectorSpec]:
+        """Enabled classifier detectors, gated by layers.prompt_guard.
+        Empty `detectors` + layers.prompt_guard -> legacy single Prompt Guard."""
+        if not self.layers.prompt_guard:
+            return []
+        if not self.detectors:
+            return [DetectorSpec(name="prompt_guard", model=self.prompt_guard_model,
+                                 threshold=self.prompt_guard_threshold)]
+        return [d for d in self.detectors if d.enabled]
 
 
 def load_config(path: str) -> Config:

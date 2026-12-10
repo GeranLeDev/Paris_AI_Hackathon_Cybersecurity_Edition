@@ -10,9 +10,9 @@ from guard.proxy import create_app
 
 def build_layers(cfg) -> list:
     layers = []
-    if cfg.layers.prompt_guard:
-        from guard.detectors import PromptGuardDetector
-        layers.append(PromptGuardDetector(cfg.prompt_guard_model, cfg.prompt_guard_threshold))
+    from guard.detectors import ClassifierDetector
+    for d in cfg.effective_detectors():  # loaded once at startup (see startup_lines)
+        layers.append(ClassifierDetector(d.model, d.threshold, d.max_length, d.name))
     if cfg.layers.haiku:
         from guard.detectors import HaikuScreen
         layers.append(HaikuScreen(cfg.haiku_model, cfg.fail_closed, timeout_s=cfg.haiku_timeout_s))
@@ -28,6 +28,16 @@ def startup_lines(cfg, layers=()) -> list[str]:
     lines = []
     if not cfg.layers.prompt_guard:
         lines.append("prompt_guard: off")
+    elif cfg.detectors:
+        lines.append(f"detector_mode: {cfg.detector_mode}")
+        by_name = {getattr(l, "name", None): l for l in layers if hasattr(l, "_get")}
+        for d in cfg.detectors:
+            if not d.enabled:
+                lines.append(f"detector {d.name}: off")
+            elif by_name.get(d.name) is not None and by_name[d.name]._get() is not None:
+                lines.append(f"detector {d.name}: on (model {d.model}, threshold {d.threshold})")
+            else:
+                lines.append(f"detector {d.name}: unavailable (model not loaded, skipped)")
     else:
         pg = [l for l in layers if hasattr(l, "_get")]
         ok = bool(pg) and all(l._get() is not None for l in pg)

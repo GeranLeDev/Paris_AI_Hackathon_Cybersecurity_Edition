@@ -127,3 +127,48 @@ def test_haiku_client_built_once_with_timeout(monkeypatch):
     h.check("a")
     h.check("b")
     assert made == [{"timeout": 3.0, "max_retries": 1}]
+
+
+# --- multi-detector ---
+import pytest
+
+from guard.detectors import ClassifierDetector, labels_to_injection_score, make_chunker
+
+
+@pytest.mark.parametrize("scores,expected", [
+    ({"SAFE": 0.9, "INJECTION": 0.1}, 0.1),
+    ({"benign": 0.8, "MALICIOUS": 0.2}, 0.2),
+    ({"LABEL_0": 0.7, "LABEL_1": 0.3}, 0.3),
+    ({"LABEL_0": 0.01, "LABEL_1": 0.99}, 0.99),
+    ({"safe": 1.0}, 0.0),
+])
+def test_label_mapping(scores, expected):
+    out = labels_to_injection_score([{"label": k, "score": v} for k, v in scores.items()])
+    assert out == pytest.approx(expected)
+
+
+class _Tok:
+    def encode(self, text, add_special_tokens=False):
+        return text.split()
+
+    def decode(self, ids):
+        return " ".join(ids)
+
+
+@pytest.mark.parametrize("max_length,size", [(512, 448), (2048, 1984)])
+def test_chunk_size_follows_max_length(max_length, size):
+    chunk = make_chunker(_Tok(), max_length)
+    text = " ".join(f"w{i}" for i in range(5000))
+    parts = chunk(text)
+    assert max(len(p.split()) for p in parts) == size
+    assert len(parts[0].split()) == size
+    assert chunk("short text") == ["short text"]
+    # overlap of 64 tokens between consecutive chunks
+    assert parts[0].split()[size - 64:] == parts[1].split()[:64]
+
+
+def test_classifier_detector_name_in_verdict():
+    d = ClassifierDetector("m", 0.8, 2048, "wolf", classifier=lambda xs: [0.85 for _ in xs])
+    v = d.check("x")
+    assert v.blocked and v.layer == "wolf" and v.score == 0.85
+    assert not ClassifierDetector("m", 0.9, 2048, "wolf", classifier=lambda xs: [0.85]).check("x").blocked

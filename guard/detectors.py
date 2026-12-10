@@ -9,7 +9,6 @@ log = logging.getLogger(__name__)
 
 CHUNK_WORDS = 150
 OVERLAP_WORDS = 30
-CHUNK_TOKENS = 448
 OVERLAP_TOKENS = 64
 
 _SYSTEM = (
@@ -42,43 +41,59 @@ def _chunks(text: str) -> list[str]:
     return out
 
 
-def _build_pipeline(model_id: str):
-    from transformers import pipeline  # lazy: optional extra "pg"
+_BENIGN_LABELS = {"LABEL_0", "SAFE", "BENIGN"}
+CHUNK_MARGIN = 64
 
-    pipe = pipeline("text-classification", model=model_id, truncation=True, max_length=512)
 
-    def classify(chunks: list[str]) -> list[float]:
-        scores = []
-        for r in pipe(chunks):
-            label = str(r["label"]).upper()
-            benign = label in ("BENIGN", "LABEL_0", "SAFE")
-            scores.append(1.0 - r["score"] if benign else r["score"])
-        return scores
+def labels_to_injection_score(results) -> float:
+    """Injection probability = sum of scores of every label not in the benign set."""
+    return min(1.0, sum(float(r["score"]) for r in results
+                        if str(r["label"]).upper() not in _BENIGN_LABELS))
 
-    tok = pipe.tokenizer
+
+def make_chunker(tok, max_length: int):
+    """Split on tokens into windows of max_length-64 with a 64-token overlap."""
+    size = max(max_length - CHUNK_MARGIN, 1)
+    overlap = min(OVERLAP_TOKENS, size - 1)
 
     def chunk(text: str) -> list[str]:
         ids = tok.encode(text, add_special_tokens=False)
-        if len(ids) <= CHUNK_TOKENS:
+        if len(ids) <= size:
             return [text]
-        step = CHUNK_TOKENS - OVERLAP_TOKENS
+        step = size - overlap
         out = []
         for i in range(0, len(ids), step):
-            out.append(tok.decode(ids[i : i + CHUNK_TOKENS]))
-            if i + CHUNK_TOKENS >= len(ids):
+            out.append(tok.decode(ids[i : i + size]))
+            if i + size >= len(ids):
                 break
         return out
 
-    classify.chunk = chunk
+    return chunk
+
+
+def _build_pipeline(model_id: str, max_length: int = 512):
+    from transformers import pipeline  # lazy: optional extra "pg"
+
+    pipe = pipeline("text-classification", model=model_id, truncation=True,
+                    max_length=max_length, top_k=None, trust_remote_code=False)
+
+    def classify(chunks: list[str]) -> list[float]:
+        out = pipe(chunks)
+        return [labels_to_injection_score(r if isinstance(r, list) else [r]) for r in out]
+
+    classify.chunk = make_chunker(pipe.tokenizer, max_length)
     return classify
 
 
-class PromptGuardDetector:
-    def __init__(self, model_id: str, threshold: float, classifier=None, classifier_factory=None):
+class ClassifierDetector:
+    def __init__(self, model_id: str, threshold: float, max_length: int = 512,
+                 name: str = "prompt_guard", classifier=None, classifier_factory=None):
         self.model_id = model_id
         self.threshold = threshold
+        self.max_length = max_length
+        self.name = name
         self._classifier = classifier
-        self._factory = classifier_factory or (lambda: _build_pipeline(model_id))
+        self._factory = classifier_factory or (lambda: _build_pipeline(model_id, max_length))
         self._failed = False
 
     def _get(self):
@@ -87,22 +102,25 @@ class PromptGuardDetector:
                 self._classifier = self._factory()
             except Exception as e:
                 self._failed = True
-                log.warning("Prompt Guard unavailable: %s", e)
+                log.warning("Detector %s unavailable: %s", self.name, e)
         return self._classifier
 
     def check(self, text: str) -> Verdict:
         clf = self._get()
         if clf is None:
-            return Verdict(False, "prompt_guard", "unavailable")
+            return Verdict(False, self.name, "unavailable")
         try:
             chunks = getattr(clf, "chunk", _chunks)(text)
             score = max(clf(chunks), default=0.0)
         except Exception as e:
-            log.warning("Prompt Guard inference failed: %s", e)
-            return Verdict(False, "prompt_guard", "unavailable")
+            log.warning("Detector %s inference failed: %s", self.name, e)
+            return Verdict(False, self.name, "unavailable")
         if score >= self.threshold:
-            return Verdict(True, "prompt_guard", "injection_score", score)
-        return Verdict(False, "prompt_guard", "", score)
+            return Verdict(True, self.name, "injection_score", score)
+        return Verdict(False, self.name, "", score)
+
+
+PromptGuardDetector = ClassifierDetector  # backward-compatible alias
 
 
 class HaikuScreen:

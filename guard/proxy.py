@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from guard.config import Config
+from guard.detectors import ClassifierDetector
 from guard.eventlog import log_event
 from guard.normalize import normalize
 from guard.output_filter import check_output
@@ -107,7 +108,21 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             return await refuse(is_ban=True, error="banned_session")
 
         text = normalize(body.message)
-        for layer in input_layers:
+        # --- multi-detector: classifier detectors (any/all), every verdict logged ---
+        cls_verdicts = []
+        for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
+            try:
+                v = await to_thread.run_sync(det.check, text)
+            except Exception:
+                v = Verdict(True, det.name, "layer_error", 1.0)
+            rec(v)
+            cls_verdicts.append(v)
+        avail = [v for v in cls_verdicts if v.reason != "unavailable"]
+        if avail and (any(v.blocked for v in avail) if cfg.detector_mode == "any"
+                      else all(v.blocked for v in avail)):
+            return await refuse()
+        # --- end multi-detector ---
+        for layer in (l for l in input_layers if not isinstance(l, ClassifierDetector)):
             try:
                 v = await to_thread.run_sync(layer.check, text)
             except Exception:
