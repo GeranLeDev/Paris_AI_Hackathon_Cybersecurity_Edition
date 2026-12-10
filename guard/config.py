@@ -87,6 +87,7 @@ class Config(BaseModel):
     trust_forwarded_for: bool = False
     ban_ip_on_leak: bool = True
     ban_seconds: int = 900
+    bind_ban_to_ip: bool = False  # session bans keyed by (sid, ip): a leak under a sid bans it only from that ip, so an attacker on another IP cannot lock out a victim's session id
     rate_limit_by_ip: bool = True
     max_message_chars: int = 8000
     log_path: str = "logs/guard.jsonl"

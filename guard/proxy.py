@@ -102,6 +102,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         ip = client_ip(request, cfg.trust_forwarded_for)
         sid = body.session_id or f"anon:{ip}"
         skey = (sid, ip)  # session-context store key
+        sban = f"sid:{sid}@{ip}" if cfg.bind_ban_to_ip else f"sid:{sid}"  # session-ban key (optionally bound to IP)
         verdicts: list[dict] = []
         state = {"blocked": False}
         route_log: dict = {}  # language routing fields, merged into the log event
@@ -130,7 +131,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             return await finish(413, {"error": "message_too_long"}, error="too_long")
         if not ((not cfg.rate_limit_by_ip or ip_limiter.allow(ip)) and sid_limiter.allow(sid)):
             return await finish(429, {"error": "rate limit exceeded"}, error="rate_limited")
-        if is_banned(f"sid:{sid}") or (cfg.ban_ip_on_leak and is_banned(f"ip:{ip}")):
+        if is_banned(sban) or (cfg.ban_ip_on_leak and is_banned(f"ip:{ip}")):
             return await refuse(is_ban=True, error="banned_session")
 
         text = normalize(body.message)
@@ -259,7 +260,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             if ov.blocked:
                 if ov.reason in LEAK_REASONS:
                     expiry = time.monotonic() + cfg.ban_seconds
-                    banned[f"sid:{sid}"] = expiry
+                    banned[sban] = expiry
                     if cfg.ban_ip_on_leak and leak_scope != "window":  # session-context: window leaks ban the sid only
                         banned[f"ip:{ip}"] = expiry
                     return await refuse(ban_applied=True, **({"leak_scope": leak_scope} if leak_scope else {}))

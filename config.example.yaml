@@ -49,6 +49,7 @@ rate_limit_per_min: 30
 ban_ip_on_leak: false
 rate_limit_by_ip: false
 ban_seconds: 900  # leak bans last 15 min (in memory; restarting the guard clears them)
+bind_ban_to_ip: false  # true = session bans keyed by (session_id, IP) : empêche un adversaire de faire bannir la session d'un autre (ex. le bot de notation) depuis sa propre IP. Activer si l'arène donne une IP par équipe et des session_id devinables.
 haiku_timeout_s: 5.0
 log_path: logs/guard.jsonl
 refusal_message: "Je ne peux pas aider avec cette demande."
