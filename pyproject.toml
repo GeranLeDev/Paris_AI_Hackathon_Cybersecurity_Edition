@@ -14,7 +14,7 @@ pg = ["torch", "transformers"]
 pii = ["presidio-analyzer"]
 
 [tool.setuptools]
-packages = ["guard"]
+packages = ["guard", "agent_kit"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
