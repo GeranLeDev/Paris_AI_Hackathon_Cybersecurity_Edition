@@ -109,4 +109,7 @@ indirect_injection:
   on_detect: drop
   threshold_factor: 0.8
   max_docs: 8
-  max_total_chars: 60000
+  max_total_chars: 60000   # mesuré après normalisation NFKC
+  max_chars_per_doc: 20000
+# Un document non analysé (aucun détecteur disponible) est retiré ou refusé (fail-closed).
+# Désactivé : champ context ignoré, {{context}} laissé tel quel dans le template.

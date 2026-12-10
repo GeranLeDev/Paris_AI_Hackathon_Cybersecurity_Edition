@@ -6,6 +6,8 @@ from functools import partial
 import anyio
 import httpx
 from anyio import to_thread
+from typing import Any
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -30,13 +32,15 @@ class ChatIn(BaseModel):
     message: str
     session_id: str | None = Field(None, max_length=128)
     # untrusted retrieved docs / tool outputs; only used when indirect_injection.enabled
-    context: list[str] | None = Field(None, max_length=256)
+    context: list[Any] | None = None  # validated only when the feature is on; ignored otherwise
 
 
-def fill_template(node, message: str, context: str = ""):
-    """Single pass, so a value containing a placeholder is never substituted again."""
+def fill_template(node, message: str, context: str | None = None):
+    """Single pass, so a value containing a placeholder is never substituted again.
+    context=None (feature off): a literal {{context}} in the template is left untouched."""
     if isinstance(node, str):
-        return _PLACEHOLDERS.sub(lambda m: message if m.group(1) == "message" else context, node)
+        return _PLACEHOLDERS.sub(
+            lambda m: message if m.group(1) == "message" else (m.group(0) if context is None else context), node)
     if isinstance(node, dict):
         return {k: fill_template(v, message, context) for k, v in node.items()}
     if isinstance(node, list):
@@ -229,18 +233,27 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 return await refuse(block_scope="message")  # session-context
 
         # --- indirect injection: untrusted documents get the same classifiers, stricter, plus hidden-content views ---
-        ctx_text = ""
         ii = cfg.indirect_injection
+        ctx_text = None  # None = feature off: template left untouched
+        if ii.enabled:
+            ctx_text = ""
         if ii.enabled and body.context:
-            if len(body.context) > ii.max_docs or sum(map(len, body.context)) > ii.max_total_chars:
+            docs_in = body.context
+            if (len(docs_in) > ii.max_docs or not all(isinstance(d, str) for d in docs_in)
+                    or sum(map(len, docs_in)) > ii.max_total_chars):
                 return await finish(413, {"error": "context_too_long"}, error="context_too_long")
+            try:  # NFKC can expand a char ~18x: limits apply to what is scored and forwarded
+                norm_docs = [normalize(d) for d in docs_in]
+            except Exception:
+                return await refuse(block_scope="context")
+            if (any(len(d) > ii.max_chars_per_doc for d in norm_docs)
+                    or sum(map(len, norm_docs)) > ii.max_total_chars):
+                return await finish(413, {"error": "context_too_long"}, error="context_too_long")
+            classifiers = [l for l in input_layers if isinstance(l, ClassifierDetector)]
             kept, dropped = [], []
-            for i, doc in enumerate(body.context):
-                flagged = False
-                try:
-                    hidden, flags = scan_views(doc)
-                    flagged = "hidden_unicode" in flags  # a smuggled sentence in tag chars is never benign
-                    dtext = normalize(doc)
+            for i, (doc, dtext) in enumerate(zip(docs_in, norm_docs)):
+                try:  # linear scans, still off the event loop
+                    hidden, flags = await to_thread.run_sync(scan_views, doc)
                     dextra = [normalize(h) for h in hidden]
                     if cfg.input_variants:
                         dextra += variants(dtext)[1:]
@@ -248,8 +261,9 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                     verdicts.append({"layer": "indirect", "blocked": True, "reason": "layer_error",
                                      "score": 1.0, "scope": "context", "doc": i})
                     return await refuse(block_scope="context")
-                dverdicts = []
-                for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
+                flagged = "hidden_unicode" in flags  # a smuggled sentence in tag chars is never benign
+                scanned = False
+                for det in classifiers:
                     try:
                         v = await to_thread.run_sync(partial(det.check, dtext, extra=dextra,
                                                            factor=ii.threshold_factor))
@@ -257,8 +271,12 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                         v = Verdict(True, det.name, "layer_error", 1.0)
                     verdicts.append({"layer": v.layer, "blocked": v.blocked, "reason": v.reason,
                                      "score": v.score, "scope": "context", "doc": i})
-                    dverdicts.append(v)
-                    flagged = flagged or (v.blocked and v.reason != "unavailable")
+                    flagged = flagged or v.blocked
+                    scanned = scanned or v.reason != "unavailable"
+                if not scanned:  # no classifier, or all unavailable: an unscanned document is not trusted
+                    verdicts.append({"layer": "indirect", "blocked": True, "reason": "unscanned",
+                                     "score": 1.0, "scope": "context", "doc": i})
+                    flagged = True
                 if flagged:
                     dropped.append(i)
                 else:
