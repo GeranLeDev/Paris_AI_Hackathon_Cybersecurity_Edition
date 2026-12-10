@@ -30,7 +30,10 @@ _AUTOLINK = re.compile(r"<(https?://[^>\s]+)>")
 #   - arbitrary substitution ciphers (Atbash, ROT-n != 13, a model-told map);
 #   - homoglyphs outside Cyrillic/Greek that NFKC doesn't fold
 #     (Armenian, Coptic, Cherokee, Canadian syllabics);
-#   - encodings nested deeper than depth 2.
+#   - encodings nested deeper than depth 2;
+#   - data leaked through an ALLOWLISTED link's query string that is not a canary/secret
+#     (e.g. user PII in https://allowed.test/p.png?q=...): allowlist only domains you trust;
+#   - non-http channels the client may render by itself (mailto: bodies, tel:, custom app schemes).
 # The real backstop for these is the semantic output_judge (off by default):
 # enable it for high-value replies. This layer stays the cheap, fast first pass.
 

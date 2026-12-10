@@ -72,3 +72,10 @@ Changer de modèle attaquant : `--attacker-model <nom Ollama>` pour multiturn.py
 - La fenêtre d'entrée ajoute des faux positifs sur des conversations qui changent de sujet (+2,2 points mesurés) : si l'utilitaire de l'arène fait des sessions multi-sujets, réduire `messages` ou mettre `session_window.enabled: false`. Les attaques en plusieurs messages gagnent 3 à 5 points de détection.
 - Sans `session_id` dans les requêtes, la session est l'IP (`anon:<ip>`) : derrière un NAT commun, toutes les conversations se mélangent dans une même fenêtre.
 - Journal : `block_scope` (message|window), `leak_scope: window` pour une fuite fragmentée sur plusieurs réponses (bannit comme une fuite simple).
+
+## Injection indirecte (documents RAG / sorties d'outils)
+
+- Option `indirect_injection.enabled` (désactivée par défaut). Si la cible reçoit du contenu récupéré (RAG, web, outils), l'envoyer dans `context: [..]` du `/chat` et mettre `{{context}}` dans `request_template`. Sans l'option, `context` est ignoré et jamais transmis.
+- Chaque document est classé comme un message (seuil x 0,8) ; commentaires HTML, éléments cachés, alt/title et texte Unicode "tag" sont classés à part. `on_detect: drop` retire le document suspect et répond quand même ; `block` refuse toute la requête. Journal : `context_dropped`, verdicts `scope: context`.
+- Mesuré sur 12 articles Wikipédia FR/EN de ~9 000 caractères avec Wolf : 0 faux positif (score max 0,0003). Latence ~2 s par document sur CPU : garder `max_docs` bas.
+- Filtre de sortie durci : balises HTML (img, a, iframe, meta refresh, script, form, style...), URL relatives/`//hôte`/`data:`/`ftp:`, encodages %XX, entités HTML, `\uXXXX` et base64/hex collés à une URL sont neutralisés ou bloqués (canari).

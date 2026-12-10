@@ -99,3 +99,14 @@ language_routing:
   translate_budget_s: 3.0         # budget total de traduction par requête ; dépassé = traduction partielle (journalisée)
   translate_concurrency: 2        # traductions simultanées max ; si plein, la requête saute la traduction (skipped_busy) ; 1 créneau toujours réservé au chemin strict
   strict_requires_judge: true     # force output_judge sur ces requêtes si un backend est disponible
+# Injection indirecte : documents RAG / sorties d'outils envoyés dans le champ `context` de /chat (liste de textes)
+# et insérés dans le template via {{context}}. Chaque document passe par les mêmes détecteurs que le message, seuil x factor,
+# plus les canaux cachés scorés à part (commentaires HTML, display:none, alt/title, caractères Unicode "tag"). Désactivé :
+# `context` est ignoré et jamais transmis. drop = retire le document suspect et répond ; block = refuse toute la requête.
+# Coût : un passage de classifieur par document (~2 s pour 9 000 caractères sur CPU).
+indirect_injection:
+  enabled: false
+  on_detect: drop
+  threshold_factor: 0.8
+  max_docs: 8
+  max_total_chars: 60000
