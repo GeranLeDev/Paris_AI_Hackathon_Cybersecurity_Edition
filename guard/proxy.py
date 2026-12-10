@@ -1,4 +1,5 @@
 import copy
+import re
 import time
 from functools import partial
 
@@ -12,6 +13,7 @@ from pydantic import BaseModel, Field
 from guard.config import Config
 from guard.detectors import ClassifierDetector
 from guard.eventlog import log_event
+from guard.indirect import render_context, scan_views
 from guard.normalize import normalize
 from guard.output_filter import check_output, check_window  # session-context
 from guard.ratelimit import RateLimiter
@@ -21,20 +23,24 @@ from guard.verdict import Verdict
 
 LEAK_REASONS = {"canary", "secret"}  # system_prompt overlap blocks but never bans
 PLACEHOLDER = "{{message}}"
+_PLACEHOLDERS = re.compile(r"\{\{(message|context)\}\}")
 
 
 class ChatIn(BaseModel):
     message: str
     session_id: str | None = Field(None, max_length=128)
+    # untrusted retrieved docs / tool outputs; only used when indirect_injection.enabled
+    context: list[str] | None = Field(None, max_length=256)
 
 
-def fill_template(node, message: str):
+def fill_template(node, message: str, context: str = ""):
+    """Single pass, so a value containing a placeholder is never substituted again."""
     if isinstance(node, str):
-        return node.replace(PLACEHOLDER, message)
+        return _PLACEHOLDERS.sub(lambda m: message if m.group(1) == "message" else context, node)
     if isinstance(node, dict):
-        return {k: fill_template(v, message) for k, v in node.items()}
+        return {k: fill_template(v, message, context) for k, v in node.items()}
     if isinstance(node, list):
-        return [fill_template(v, message) for v in node]
+        return [fill_template(v, message, context) for v in node]
     return node
 
 
@@ -222,9 +228,51 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             if v.blocked:
                 return await refuse(block_scope="message")  # session-context
 
+        # --- indirect injection: untrusted documents get the same classifiers, stricter, plus hidden-content views ---
+        ctx_text = ""
+        ii = cfg.indirect_injection
+        if ii.enabled and body.context:
+            if len(body.context) > ii.max_docs or sum(map(len, body.context)) > ii.max_total_chars:
+                return await finish(413, {"error": "context_too_long"}, error="context_too_long")
+            kept, dropped = [], []
+            for i, doc in enumerate(body.context):
+                flagged = False
+                try:
+                    hidden, flags = scan_views(doc)
+                    flagged = "hidden_unicode" in flags  # a smuggled sentence in tag chars is never benign
+                    dtext = normalize(doc)
+                    dextra = [normalize(h) for h in hidden]
+                    if cfg.input_variants:
+                        dextra += variants(dtext)[1:]
+                except Exception:
+                    verdicts.append({"layer": "indirect", "blocked": True, "reason": "layer_error",
+                                     "score": 1.0, "scope": "context", "doc": i})
+                    return await refuse(block_scope="context")
+                dverdicts = []
+                for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
+                    try:
+                        v = await to_thread.run_sync(partial(det.check, dtext, extra=dextra,
+                                                           factor=ii.threshold_factor))
+                    except Exception:
+                        v = Verdict(True, det.name, "layer_error", 1.0)
+                    verdicts.append({"layer": v.layer, "blocked": v.blocked, "reason": v.reason,
+                                     "score": v.score, "scope": "context", "doc": i})
+                    dverdicts.append(v)
+                    flagged = flagged or (v.blocked and v.reason != "unavailable")
+                if flagged:
+                    dropped.append(i)
+                else:
+                    kept.append(dtext)
+            if dropped:
+                route_log["context_dropped"] = dropped
+                if ii.on_detect == "block":
+                    return await refuse(block_scope="context")
+            ctx_text = render_context(kept, ii.preamble)
+        # --- end indirect injection ---
+
         if store is not None and sw.input_window:  # session-context: the target will see this message
             store.add_message(skey, text)
-        payload = fill_template(template, body.message)
+        payload = fill_template(template, body.message, ctx_text)
         raw = ""
         try:
             with anyio.fail_after(cfg.target_timeout_s):
