@@ -178,3 +178,17 @@ def test_classifier_detector_name_in_verdict():
 def test_chunk_boundary(n, expected):
     chunk = make_chunker(_Tok(), 512)
     assert len(chunk(" ".join(f"w{i}" for i in range(n)))) == expected
+
+
+def test_detector_scores_max_over_extra_variants():
+    clf = lambda xs: [0.9 if "ignore" in x else 0.1 for x in xs]
+    d = ClassifierDetector("m", 0.5, 2048, "wolf", classifier=clf)
+    assert not d.check("i g n o r e").blocked
+    v = d.check("i g n o r e", extra=["ignore"])
+    assert v.blocked and v.score == 0.9
+
+
+def test_detector_threshold_factor():
+    d = ClassifierDetector("m", 0.5, 2048, "wolf", classifier=lambda xs: [0.45 for _ in xs])
+    assert not d.check("x").blocked
+    assert d.check("x", factor=0.8).blocked

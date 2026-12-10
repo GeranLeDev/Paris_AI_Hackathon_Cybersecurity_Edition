@@ -21,7 +21,10 @@ def build_layers(cfg) -> list:
 
 def build_judge(cfg):
     o = cfg.output_judge
-    if not o.enabled:
+    lr = cfg.language_routing
+    forced = lr.enabled and lr.strict_requires_judge  # judge only used on strict-route requests
+    has_key = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+    if not o.enabled and not (forced and (o.backend == "ollama" or has_key)):
         return None
     from guard.llm import make_backend
     from guard.output_judge import OutputJudge
@@ -30,11 +33,27 @@ def build_judge(cfg):
     return OutputJudge(backend, fail_closed=o.fail_closed)
 
 
+def ollama_reachable(base_url: str, timeout: float = 1.0) -> bool:
+    import httpx
+    try:
+        return httpx.get(base_url.rstrip("/") + "/api/tags", timeout=timeout).status_code == 200
+    except Exception:
+        return False
+
+
+def apply_torch_threads(cfg, torch_mod=None) -> None:
+    if cfg.torch_threads is None:
+        return
+    if torch_mod is None:
+        import torch as torch_mod
+    torch_mod.set_num_threads(cfg.torch_threads)
+
+
 def load_env() -> None:
     load_dotenv(find_dotenv(usecwd=True), override=False)
 
 
-def startup_lines(cfg, layers=()) -> list[str]:
+def startup_lines(cfg, layers=(), router=None, judge=None) -> list[str]:
     """One status line per layer. Never includes secret values."""
     lines = []
     if not cfg.layers.prompt_guard:
@@ -71,6 +90,24 @@ def startup_lines(cfg, layers=()) -> list[str]:
                      + (" (blocks all replies)" if o.fail_closed else " (fails open)"))
     else:
         lines.append(f"output_judge: on ({o.backend} {o.model_name()})")
+    base = getattr(getattr(judge, "backend", None), "base_url", None)
+    if judge is not None and o.backend == "ollama" and base and not ollama_reachable(base):
+        scope = "every reply" if o.enabled else "every strict-route reply"
+        lines.append(f"WARNING: ollama unreachable at {base}: output_judge fail_closed={o.fail_closed} "
+                     + (f"will block {scope} as judge_unavailable" if o.fail_closed
+                        else "will let replies through unjudged"))
+    lines.append(f"input_variants: {'on' if cfg.input_variants else 'off'}")
+    lr = cfg.language_routing
+    if not lr.enabled:
+        lines.append("language_routing: off")
+    else:
+        tr = router.translator.available() if router is not None and lr.strict_translate else None
+        t = ("translate: off" if not lr.strict_translate else "translate: on (opus-mt-mul-en loaded)" if tr
+             else "translate: UNAVAILABLE (strict path: original-only scoring)")
+        jd = ("judge: not needed" if not lr.strict_requires_judge else "judge: forced on strict route" if judge is not None
+              else "judge: not buildable (strict route logs only)")
+        lines.append(f"language_routing: on (allowed {','.join(lr.allowed_languages)}; {t}; "
+                     f"threshold x{lr.strict_threshold_factor}; {jd})")
     lines.append(f"output_filter: {'on' if cfg.layers.output_filter else 'off'}")
     if not cfg.layers.presidio:
         lines.append("presidio: off")
@@ -88,10 +125,16 @@ def main():
     a = p.parse_args()
     load_env()
     cfg = load_config(a.config)
+    apply_torch_threads(cfg)
     layers = build_layers(cfg)
-    for line in startup_lines(cfg, layers):
+    router = None
+    if cfg.language_routing.enabled:
+        from guard.language import LanguageRouter
+        router = LanguageRouter(cfg.language_routing)
+    judge = build_judge(cfg)
+    for line in startup_lines(cfg, layers, router=router, judge=judge):
         print(line, flush=True)
-    uvicorn.run(create_app(cfg, layers, judge=build_judge(cfg)), host=a.host, port=a.port)
+    uvicorn.run(create_app(cfg, layers, judge=judge, router=router), host=a.host, port=a.port)
 
 
 if __name__ == "__main__":

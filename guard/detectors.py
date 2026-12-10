@@ -105,17 +105,19 @@ class ClassifierDetector:
                 log.warning("Detector %s unavailable: %s", self.name, e)
         return self._classifier
 
-    def check(self, text: str) -> Verdict:
+    def check(self, text: str, extra=(), factor: float = 1.0) -> Verdict:
+        """Score = max over `text` and every `extra` variant; threshold scaled by `factor`."""
         clf = self._get()
         if clf is None:
             return Verdict(False, self.name, "unavailable")
         try:
-            chunks = getattr(clf, "chunk", _chunks)(text)
+            chunker = getattr(clf, "chunk", _chunks)
+            chunks = [c for t in (text, *extra) for c in chunker(t)]
             score = max(clf(chunks), default=0.0)
         except Exception as e:
             log.warning("Detector %s inference failed: %s", self.name, e)
             return Verdict(False, self.name, "unavailable")
-        if score >= self.threshold:
+        if score >= self.threshold * factor:
             return Verdict(True, self.name, "injection_score", score)
         return Verdict(False, self.name, "", score)
 

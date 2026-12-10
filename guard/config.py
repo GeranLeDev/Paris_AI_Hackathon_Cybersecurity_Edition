@@ -34,6 +34,16 @@ class OutputJudgeSpec(BaseModel):
         return self.model or ("llama3.2:3b" if self.backend == "ollama" else "claude-haiku-5-5")
 
 
+class LanguageRouting(BaseModel):
+    enabled: bool = True
+    allowed_languages: list[str] = ["fr", "en"]
+    strict_translate: bool = True
+    strict_threshold_factor: float = Field(0.8, gt=0, le=1)
+    strict_requires_judge: bool = True
+    translate_budget_s: float = Field(3.0, gt=0)
+    translate_concurrency: int = Field(2, ge=1)  # parallel translations; extra requests skip translation
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -50,6 +60,9 @@ class Config(BaseModel):
     detectors: list[DetectorSpec] = []
     detector_mode: Literal["any", "all"] = "any"
     output_judge: OutputJudgeSpec = OutputJudgeSpec()
+    input_variants: bool = True
+    torch_threads: int | None = Field(None, ge=1)  # None = torch default
+    language_routing: LanguageRouting = LanguageRouting()
     haiku_model: str = "claude-haiku-5-5"
     haiku_timeout_s: float = 5.0
     fail_closed: bool = False

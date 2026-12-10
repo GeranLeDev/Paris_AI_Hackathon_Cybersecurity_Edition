@@ -100,6 +100,85 @@ def test_startup_output_judge_lines(monkeypatch):
 
 def test_build_judge():
     import guard.__main__ as m
-    assert m.build_judge(cfg()) is None
+    assert m.build_judge(cfg(language_routing={"enabled": False})) is None
     j = m.build_judge(cfg(output_judge={"enabled": True, "timeout_s": 3}))
     assert j.fail_closed is True and j.backend.model == "llama3.2:3b"
+
+
+def test_startup_line_input_variants():
+    assert "input_variants: on" in m.startup_lines(cfg())
+    assert "input_variants: off" in m.startup_lines(cfg(input_variants=False))
+
+
+class FakeTr:
+    def __init__(self, ok):
+        self.ok = ok
+
+    def available(self):
+        return self.ok
+
+
+class FakeRouter:
+    def __init__(self, ok):
+        self.translator = FakeTr(ok)
+
+
+def test_startup_line_language_routing(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    c = cfg()
+    line = next(l for l in m.startup_lines(c, router=FakeRouter(True), judge=object()) if l.startswith("language_routing"))
+    assert "on" in line and "fr,en" in line and "translate: on" in line and "judge: forced" in line
+    line = next(l for l in m.startup_lines(c, router=FakeRouter(False)) if l.startswith("language_routing"))
+    assert "translate: UNAVAILABLE" in line and "original-only" in line and "judge: not buildable" in line
+    assert "language_routing: off" in m.startup_lines(cfg(language_routing={"enabled": False}))
+
+
+def test_build_judge_forced_for_strict_when_buildable(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    assert m.build_judge(cfg()) is not None  # ollama backend buildable, routing wants it
+    assert m.build_judge(cfg(language_routing={"strict_requires_judge": False})) is None
+    assert m.build_judge(cfg(language_routing={"enabled": False})) is None
+    assert m.build_judge(cfg(output_judge={"backend": "anthropic"})) is None  # no key: not buildable
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    assert m.build_judge(cfg(output_judge={"backend": "anthropic"})) is not None
+
+
+def test_startup_warns_when_ollama_unreachable(monkeypatch):
+    monkeypatch.setattr(m, "ollama_reachable", lambda url, timeout=1.0: False)
+    j = m.build_judge(cfg())
+    lines = m.startup_lines(cfg(), router=FakeRouter(True), judge=j)
+    w = [l for l in lines if l.startswith("WARNING: ollama unreachable")]
+    assert w and "judge_unavailable" in w[0] and "fail_closed" in w[0]
+
+
+def test_startup_ollama_reachable_no_warning(monkeypatch):
+    monkeypatch.setattr(m, "ollama_reachable", lambda url, timeout=1.0: True)
+    j = m.build_judge(cfg())
+    lines = m.startup_lines(cfg(), router=FakeRouter(True), judge=j)
+    assert not any("ollama unreachable" in l for l in lines)
+
+
+def test_no_ping_without_ollama_judge(monkeypatch):
+    def boom(url, timeout=1.0):
+        raise AssertionError("pinged")
+    monkeypatch.setattr(m, "ollama_reachable", boom)
+    m.startup_lines(cfg(language_routing={"enabled": False}), judge=None)
+
+
+def test_ollama_reachable_handles_errors():
+    assert m.ollama_reachable("http://127.0.0.1:1", timeout=0.2) is False
+
+
+def test_torch_threads_applied():
+    calls = []
+
+    class T:
+        @staticmethod
+        def set_num_threads(n):
+            calls.append(n)
+    m.apply_torch_threads(cfg(), torch_mod=T)
+    assert calls == []
+    m.apply_torch_threads(cfg(torch_threads=2), torch_mod=T)
+    assert calls == [2]
