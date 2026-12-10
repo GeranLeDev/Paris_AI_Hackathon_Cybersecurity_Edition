@@ -76,4 +76,5 @@ language_routing:
   strict_translate: true          # classer aussi la traduction EN ; échec = score de l'original seul (journalisé)
   strict_threshold_factor: 0.8    # seuil de chaque détecteur x 0.8 sur le chemin strict
   translate_budget_s: 3.0         # budget total de traduction par requête ; dépassé = traduction partielle (journalisée)
+  translate_concurrency: 2        # traductions simultanées max ; si plein, la requête saute la traduction (skipped_busy)
   strict_requires_judge: true     # force output_judge sur ces requêtes si un backend est disponible
