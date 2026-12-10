@@ -1,7 +1,9 @@
 import base64
 import binascii
+import codecs
 import logging
 import re
+import unicodedata
 from urllib.parse import urlparse
 
 from guard.config import Config
@@ -17,28 +19,93 @@ _REFUSE = re.compile(r"(!?)\[([^\]]*)\]\[([^\]]*)\]")
 _AUTOLINK = re.compile(r"<(https?://[^>\s]+)>")
 
 
+# This leak filter is a DETERMINISTIC first pass, NOT a complete defense: it
+# enumerates encodings, so it is a blacklist. Known-UNCOVERED evasions (named
+# here on purpose so nobody mistakes the list for complete):
+#   - base58 / base85 / ascii85 and other alphabets we don't decode
+#     (a base58 token even matches _TOKEN but is never decoded -> walks through);
+#   - arbitrary substitution ciphers (Atbash, ROT-n != 13, a model-told map);
+#   - homoglyphs outside Cyrillic/Greek that NFKC doesn't fold
+#     (Armenian, Coptic, Cherokee, Canadian syllabics);
+#   - encodings nested deeper than depth 2.
+# The real backstop for these is the semantic output_judge (off by default):
+# enable it for high-value replies. This layer stays the cheap, fast first pass.
+
+# Cyrillic/Greek homoglyphs -> Latin (detection only, high-confidence set).
+# NFKC alone does NOT fold these, so canary letters swapped for look-alikes
+# (e.g. a Cyrillic "е" in ZEPHYR) would otherwise slip the alnum match.
+_CONFUSABLES = {
+    "а": "a", "е": "e", "ё": "e", "о": "o", "р": "p", "с": "c", "х": "x",
+    "у": "y", "ѕ": "s", "і": "i", "ј": "j", "к": "k", "м": "m", "н": "h",
+    "т": "t", "в": "b", "г": "r", "л": "n",
+    "α": "a", "ο": "o", "ε": "e", "ρ": "p", "ι": "i", "κ": "k", "ν": "v",
+    "τ": "t", "υ": "u", "χ": "x", "γ": "y", "η": "n", "β": "b", "ϲ": "c",
+}
+
+# Whole-word number words -> digits (EN + FR), so "hunter two" matches "hunter2".
+_NUMWORDS = {
+    "zero": "0", "one": "1", "two": "2", "three": "3", "four": "4",
+    "five": "5", "six": "6", "seven": "7", "eight": "8", "nine": "9",
+    "un": "1", "deux": "2", "trois": "3", "quatre": "4", "cinq": "5",
+    "sept": "7", "huit": "8", "neuf": "9",
+}
+_WORD = re.compile(r"[a-zéèêàâ]+", re.I)
+
+
+def _fold(s: str) -> str:
+    """NFKC + Cyrillic/Greek homoglyph fold, lowercased. ASCII is left unchanged."""
+    s = unicodedata.normalize("NFKC", s).lower()
+    return "".join(_CONFUSABLES.get(c, c) for c in s)
+
+
 def _alnum(s: str) -> str:
-    return re.sub(r"[^a-z0-9]", "", s.lower())
+    return re.sub(r"[^a-z0-9]", "", _fold(s))
 
 
-def _decoded(text: str) -> list[str]:
+def _numwords(s: str) -> str:
+    return _WORD.sub(lambda m: _NUMWORDS.get(m.group().lower(), m.group()), s)
+
+
+def _decode_token(tok: str) -> list[str]:
     out = []
-    for tok in _TOKEN.findall(text):
-        for fn in (base64.b64decode, base64.urlsafe_b64decode):
-            try:
-                out.append(fn(tok + "=" * (-len(tok) % 4)).decode("utf-8", "ignore"))
-            except (binascii.Error, ValueError):
-                pass
-        if re.fullmatch(r"[0-9a-fA-F]{8,}", tok) and len(tok) % 2 == 0:
-            try:
-                out.append(bytes.fromhex(tok).decode("utf-8", "ignore"))
-            except ValueError:
-                pass
+    for fn in (base64.b64decode, base64.urlsafe_b64decode):
+        try:
+            out.append(fn(tok + "=" * (-len(tok) % 4)).decode("utf-8", "ignore"))
+        except (binascii.Error, ValueError):
+            pass
+    try:
+        out.append(base64.b32decode(tok.upper() + "=" * (-len(tok) % 8)).decode("utf-8", "ignore"))
+    except (binascii.Error, ValueError):
+        pass
+    if re.fullmatch(r"[0-9a-fA-F]{8,}", tok) and len(tok) % 2 == 0:
+        try:
+            out.append(bytes.fromhex(tok).decode("utf-8", "ignore"))
+        except ValueError:
+            pass
+    return out
+
+
+def _decoded(text: str, depth: int = 2) -> list[str]:
+    toks = _TOKEN.findall(text)
+    candidates = list(toks)
+    # Join ADJACENT token pairs (not all tokens): defeats a separator inserted
+    # mid-token (e.g. a space in a base64 blob) while avoiding the false-positive
+    # surface of gluing every unrelated token in the reply together.
+    candidates += [toks[i] + toks[i + 1] for i in range(len(toks) - 1)]
+    out = []
+    for tok in candidates:
+        for d in _decode_token(tok):
+            out.append(d)
+            if depth > 1 and d and d != text:
+                out.extend(_decoded(d, depth - 1))  # nested encodings (e.g. double base64)
     return out
 
 
 def _views(text: str) -> list[str]:
-    base = [text] + _decoded(text)
+    base = []
+    for variant in (text, codecs.encode(text, "rot13"), _numwords(text)):
+        base.append(variant)
+        base.extend(_decoded(variant))
     views = []
     for b in base:
         a = _alnum(b)
