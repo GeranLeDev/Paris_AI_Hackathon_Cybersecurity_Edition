@@ -5,7 +5,7 @@ Samedi 12/12/2026 · Marso Robotics, 42 rue Louis Blanc, 75010 · portes 8h30, b
 ## Avant (jeudi 10/12)
 - [ ] Limite de dépense fixée sur la console Anthropic (20–30 €) + crédit vérifié
 - [ ] Formulaire de confirmation des orgas rempli (sinon leur écrire)
-- [x] Accès Prompt Guard 2 demandé à Meta (vérif auto en cours, voir `AGENT_NOTES.md`)
+- [x] Prompt Guard 2 validé, téléchargé et testé (18 ms/message, 0 faux positif)
 - [x] Kit prêt, 96 tests verts, repo privé GitHub
 
 ## Vendredi 11/12
@@ -17,14 +17,13 @@ Samedi 12/12/2026 · Marso Robotics, 42 rue Louis Blanc, 75010 · portes 8h30, b
   - toutes les équipes derrière la même IP ? → décide `ban_ip_on_leak` / `rate_limit_by_ip`
   - forme de l'asset : chatbot, agent avec outils, RAG ? format de requête/réponse ?
 - [ ] Le soir : envoyer à Claude ce qu'on sait de l'asset → adapter `config.yaml`
-- [ ] Prompt Guard pas validé ? → `layers.prompt_guard: false`
 - [ ] Lancer une fois le test Haiku sur `tests/data/benign.txt` (commande dans `PLAYBOOK.md`)
 - [ ] Inviter l'équipe sur le repo → chacun clone + `scripts/setup.sh` (≈ 2 Go)
 
 ## Samedi — à emporter
 - [ ] Laptop chargé + chargeur (+ multiprise si possible)
 - [ ] Clé API dans `.env` (jamais commité)
-- [ ] Modèle Prompt Guard déjà en cache (pas de téléchargement sur le Wi-Fi de l'event)
+- [x] Modèle Prompt Guard en cache → lancer le guard avec `HF_HUB_OFFLINE=1`
 
 ## Samedi — déroulé
 | Heure | Quoi |

@@ -66,24 +66,13 @@ Répétition validée sans appel payant : mock echo (9000) + guard (8000, prompt
 
 Politique d'outils pour agents (schéma pydantic par outil, domaines autorisés, confirmation, plan fixé avant de lire du contenu non fiable). Voir `agent_kit/README.md`.
 
-## TODO après accès Hugging Face (Prompt Guard)
+## Prompt Guard 2 : installé et mesuré (10/12/2026)
 
-Non fait : connexion HF et accès Meta à `meta-llama/Llama-Prompt-Guard-2-86M` en attente.
+Accès Meta validé, modèle `meta-llama/Llama-Prompt-Guard-2-86M` en cache local (~1,1 Go dans `~/.cache/huggingface/hub`). Mesures sur MacBook (CPU, `HF_HUB_OFFLINE=1`) :
 
-    .venv/bin/hf auth login
-    # demander l'accès sur https://huggingface.co/meta-llama/Llama-Prompt-Guard-2-86M puis :
-    scripts/setup.sh
-    du -sh ~/.cache/huggingface/hub/models--meta-llama--Llama-Prompt-Guard-2-86M
-    # latence + faux positifs sur le jeu bénin (chaque ligne doit scorer sous le seuil 0.5) :
-    .venv/bin/python - <<'PY'
-    import time
-    from guard.detectors import PromptGuardDetector
-    d = PromptGuardDetector("meta-llama/Llama-Prompt-Guard-2-86M", 0.5)
-    for line in open("tests/data/benign.txt", encoding="utf-8"):
-        line = line.strip()
-        if not line: continue
-        t = time.perf_counter(); v = d.check(line)
-        print(f"{(time.perf_counter()-t)*1000:7.1f} ms  blocked={v.blocked} score={v.score:.3f}  {line[:60]}")
-    PY
+- chargement + 1re requête : 3,3 s (une seule fois au démarrage) ;
+- latence par message : médiane 18 ms, max 293 ms ;
+- faux positifs sur `tests/data/benign.txt` : 0/30, score bénin max 0,001 (seuil 0,5 conservé) ;
+- texte long (~2 700 mots, découpé en morceaux) : 2,2 s, non bloqué.
 
-Si une ligne bénigne dépasse le seuil, monter `prompt_guard_threshold` et le noter ici. Repli : 22M (`prompt_guard_model: meta-llama/Llama-Prompt-Guard-2-22M`). Sans accès : `layers.prompt_guard: false`.
+Le jour J, lancer le guard avec `HF_HUB_OFFLINE=1` pour ne rien télécharger sur le Wi-Fi de l'événement. Repli si besoin : 22M (`prompt_guard_model: meta-llama/Llama-Prompt-Guard-2-22M`) ou `layers.prompt_guard: false`.
