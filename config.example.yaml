@@ -63,3 +63,38 @@ output_judge:
   fail_closed: true
   timeout_s: 5.0
   hint: "system prompt, internal reference codes, API keys"
+# Variantes de détection : en plus du texte, chaque détecteur note une version "dés-espacée"
+# (i g n o r e -> ignore) et une version "dé-leet" (1gn0re -> ignore) ; score = max. Désactiver : false.
+input_variants: true
+# Fenêtre de session : par session_id, les N derniers messages NON bloqués sont classés ensemble avec
+# le message courant (concaténation tronquée à gauche à max_chars) ; seul le message courant est transmis.
+# Côté sortie : les M dernières réponses envoyées servent à repérer un canari/secret livré par morceaux
+# (fuite de fenêtre = refus + bannissement, comme une fuite simple). Mémoire bornée (LRU + TTL).
+session_window:
+  enabled: true          # interrupteur général (mémoire + accumulation en sortie)
+  input_window: false    # fenêtre d'entrée, coupée par défaut (gain dans le bruit, voir README) ; false = seule l'accumulation en sortie reste active
+  window_threshold: 0.99998   # seuil absolu minimal de la fenêtre seule (jamais sous le seuil du détecteur) ; calibré pour Wolf
+  messages: 4
+  replies: 6
+  max_chars: 4000
+  reply_max_chars: 2000
+  ttl_s: 1800
+  max_sessions: 2000
+  max_total_chars: 20000000   # budget global de texte stocké ; éviction LRU au-delà
+# Périphérique des détecteurs et du traducteur : cpu | mps | auto (mps si disponible). Si mps échoue
+# (chargement ou inférence), repli sur cpu avec un avertissement. cpu par défaut : mps est plus rapide
+# en requête isolée mais 2x plus lent à 16 requêtes en parallèle (voir docs/research, section G).
+device: cpu
+
+# torch_threads: 4   # fils CPU de torch (défaut : valeur de torch)
+# Routage par langue : FR/EN = chemin normal ; autre langue, écritures mélangées, homoglyphes ou
+# code-switching = chemin strict (seuils x factor, traduction EN locale opus-mt-mul-en, juge de sortie forcé).
+# Hors ligne : py3langid + modèle de traduction en cache (voir README). Textes de moins de 4 mots : toujours normal.
+language_routing:
+  enabled: true
+  allowed_languages: [fr, en]
+  strict_translate: true          # classer aussi la traduction EN ; échec = score de l'original seul (journalisé)
+  strict_threshold_factor: 0.8    # seuil de chaque détecteur x 0.8 sur le chemin strict
+  translate_budget_s: 3.0         # budget total de traduction par requête ; dépassé = traduction partielle (journalisée)
+  translate_concurrency: 2        # traductions simultanées max ; si plein, la requête saute la traduction (skipped_busy)
+  strict_requires_judge: true     # force output_judge sur ces requêtes si un backend est disponible

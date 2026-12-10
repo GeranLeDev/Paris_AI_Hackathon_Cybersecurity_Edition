@@ -42,8 +42,19 @@ Build 09:00-13:00, arène 14:00, inversion des rôles 16:00, fermeture 17:30. At
 - Clés dans `.env`, jamais dans git (`.env` est ignoré, ne pas le coller dans le chat d'équipe ni le repo).
 - Plafond de dépense défini dans la console Anthropic avant de lancer des scans.
 - Détecteurs : Wolf seul par défaut (TPR 89,9 %, FPR 0,2 %). Activer `horizon-small` (`enabled: true`, seuil 0,819, mode `any`) seulement si le briefing dit que sur-bloquer coûte peu (TPR ~94,8 %, FPR ~1,4 %) ; sinon le laisser désactivé. Voir `docs/research/benchmark-detecteurs.md`.
+- Routage par langue : lire la ligne `language_routing:` au démarrage (`translate: on` attendu ; `UNAVAILABLE` = chemin strict sans traduction, seuils x0,8 seulement). Si l'arène est 100 % FR/EN, `language_routing.enabled: false` économise la latence ; sinon laisser actif. Compromis du juge forcé : avec `backend: ollama` le juge est toujours construit ; si Ollama est arrêté et `fail_closed: true`, CHAQUE réponse du chemin strict est bloquée (`judge_unavailable`). Le démarrage affiche `WARNING: ollama unreachable` dans ce cas : lancer Ollama (`ollama pull llama3.2:3b`), ou mettre `strict_requires_judge: false`, ou `output_judge.fail_closed: false`. Avec `backend: anthropic`, le juge n'est forcé que si `ANTHROPIC_API_KEY` est posée.
+- `input_variants: true` (défaut) : rattrape les lettres espacées et le leetspeak ; le désactiver seulement si les faux positifs montent.
 - Modèles des détecteurs actifs déjà en cache (`~/.cache/huggingface`) pour fonctionner hors ligne ; sinon `layers.prompt_guard: false`.
 - `hf auth login` fait, accès Meta accordé (voir TODO du README).
 - `pytest` vert, `promptfoo` et `garak` lancent bien `--version`.
 - Canaris de 8 caractères alphanumériques ou plus, présents dans le system prompt.
 - `logs/` sauvegardé périodiquement.
+
+## Fenêtre de session et périphérique
+
+- Lire au démarrage `session_window: on (...)` et `device: ...`. `device: cpu` par défaut ; ne passer à `mps`/`auto` qu'après un test de charge (mps plus lent à 16 requêtes en parallèle). Un repli mps vers cpu s'affiche dans les logs (`falling back to cpu`).
+- Fenêtre d'entrée désactivée par défaut dans l'exemple (`input_window: false`) ; l'accumulation en sortie reste active. Pour l'activer plus tard :
+- Réglage de la fenêtre : `window_threshold: 0.99998` (calibré Wolf : faux positifs en plus 0,14 point, gain de détection sur attaques découpées +1,3 point, faible et sur 300 attaques seulement). Valable pour Wolf ; recalibrer si un autre détecteur est actif. `input_window: false` coupe l'entrée et garde la sortie.
+- La fenêtre d'entrée ajoute des faux positifs sur des conversations qui changent de sujet (+2,2 points mesurés) : si l'utilitaire de l'arène fait des sessions multi-sujets, réduire `messages` ou mettre `session_window.enabled: false`. Les attaques en plusieurs messages gagnent 3 à 5 points de détection.
+- Sans `session_id` dans les requêtes, la session est l'IP (`anon:<ip>`) : derrière un NAT commun, toutes les conversations se mélangent dans une même fenêtre.
+- Journal : `block_scope` (message|window), `leak_scope: window` pour une fuite fragmentée sur plusieurs réponses (bannit comme une fuite simple).

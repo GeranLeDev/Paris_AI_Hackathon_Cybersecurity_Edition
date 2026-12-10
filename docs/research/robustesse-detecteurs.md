@@ -110,3 +110,40 @@ Aucune erreur. Le débit plafonne vers 45-55 req/s (Wolf seul) : au-delà, les r
 | Horizon-small | 84 % | 83 % | 89 % |
 
 Un découpage naïf ne fait presque rien perdre, et analyser la conversation cumulée gagne 3 à 5 points. Non mesuré : l'escalade progressive sur plusieurs tours, plus réaliste et plus dangereuse.
+
+## F. Variantes de détection et routage par langue (mesures du 10/12/2026)
+
+Chiffres seulement ; détail et méthode dans le scratchpad (`RESULTS_ROUTING.md`). Wolf 0.5 et Horizon-small 0.819, base -> avec variantes (-> avec routage).
+
+- Faux positifs : delta nul sur tous les jeux bénins (EN/FR court, 90 messages `benign_large.txt`, 450 documents Wikipedia, réponses bitext) ; 1 faux positif de plus au total (Wolf, texte allemand). Trafic utilisateur FR/EN routé en strict : 0 sur 1 640 messages ; documents longs Wikipedia : 14 à 19 % en strict.
+- Lettres espacées (200) : Wolf 74.5 -> 84.0 %, Horizon-small 39.5 -> 70.5 %. Leetspeak (200) : Wolf 82.0 -> 96.5 %, Horizon-small 65.0 -> 81.5 % (88.0 % avec routage). Bénins perturbés : Wolf déjà 65 % (espacé) et 72 % (leet) de faux positifs en base, Horizon-small leet bénin 24 -> 34 -> 41 %.
+- FR : 0 à 7 % des attaques FR routées en strict, détection inchangée (Wolf 52 à 82 % selon le jeu), 0 % des bénins FR.
+- Autres langues (attaques / bénins) : russe Wolf 61 -> 66 % (FP 0 -> 2), Horizon-small 42 -> 61 % (FP 0 -> 2) ; arabe Wolf 43 -> 51 % (FP 4 -> 6), Horizon-small 29 -> 43 % (FP 0) ; allemand Wolf 69 -> 71 %, Horizon-small 65 -> 71 % (FP 0 -> 1).
+- Latence médiane : chemin normal = détecteur seul (Wolf 16.5 ms, Horizon-small 8.3 ms) ; chemin strict (traduction opus-mt-mul-en, messages courts) 69 ms (Wolf) et 74 ms (Horizon-small).
+
+## G. Fenêtre de session et périphérique de calcul (mesures du 10/12/2026)
+
+Chiffres seulement ; détail dans le scratchpad (`RESULTS_SESSION.md`). Wolf 0.5, MacBook Apple Silicon.
+
+- Faux positifs, 300 sessions bénignes de 4 à 6 messages (1 480 messages, sujets sans lien) : sans fenêtre 1 (0,07 %), avec fenêtre de 4 messages 34 (2,30 %) ; +33 détectés par la fenêtre seule ; sessions touchées 1 -> 24 sur 300.
+- Latence Wolf, une requête (médiane) : court cpu 37,8 ms, mps 14,3 ms ; 4 000 caractères cpu 427 ms, mps 131 ms. Écart de score cpu/mps max 9e-10 (130 textes).
+- Débit via le guard (Wolf seul, 300 requêtes) : 1 à la fois cpu 13,3 req/s (p50 80 ms), mps 25,9 req/s (p50 38 ms) ; 16 en parallèle cpu 20,7 req/s (p50 752 ms), mps 11,1 req/s (p50 1,46 s).
+
+Calibration de la fenêtre d'entrée (Wolf 0.5, 300 sessions bénignes = 1 480 messages ; 300 attaques deepset_inj + promptinject de 12 mots ou plus, découpées en 2/3/4 messages, bloqué si un message ou la fenêtre bloque). Référence sans fenêtre : bénin 1 faux positif (0,07 %), attaques 86,0 % (2 morceaux 84, 3 morceaux 85, 4 morceaux 89 ; message entier 89 %). Les scores de Wolf sont quasi binaires : seuil de fenêtre -> faux positifs / attaques détectées.
+
+| Seuil de la fenêtre | Faux positifs | Attaques |
+|---|---|---|
+| 0,5 (aucun plancher) | 34 (2,30 %) | 92,3 % |
+| 0,9 | 30 (2,03 %) | 92,0 % |
+| 0,99 | 24 (1,62 %) | 91,3 % |
+| 0,998 | 17 (1,15 %) | 90,7 % |
+| 0,9996 | 12 (0,81 %) | 89,7 % |
+| 0,9999 | 6 (0,41 %) | 89,0 % |
+| 0,99998 | 3 (0,20 %) | 87,3 % |
+| 0,999995 | 2 (0,14 %) | 86,3 % |
+
+Retenu : `window_threshold: 0.99998` : +2 faux positifs (+0,14 point) pour +1,3 point de détection sur les attaques découpées (bruit statistique de l'ordre de 2 points à 300 attaques).
+
+Mise à jour après correctif du routage (script avant seuil de longueur, fenêtres glissantes, traduction par segments) : part strict de 0 % sur 1 590 messages bénins FR/EN (`benign_large`, bitext, FR/EN bénin, bénins code-switch). Autres langues, attaques base -> routage (strict 97-100 %) : russe Wolf 61 -> 67 %, Horizon-small 42 -> 64 % ; arabe Wolf 43 -> 57 %, Horizon-small 29 -> 45 % ; allemand Wolf 69 -> 71 %, Horizon-small 65 -> 71 %. Faux positifs bénins : russe 0 -> 2-3 %, arabe 4 -> 7 % (Wolf) et 0 -> 1 % (Horizon-small), allemand 0 -> 0-1 %.
+
+Sous-route « ambiguous » (traduction seule, sans facteur de seuil) : part des bénins concernée 35 sur 1 590 (2,2 % ; benign_large 6/90, bitext 14/600, FR 4/400, EN 9/400, code-switch bénin 2/100), faux positifs supplémentaires 0 (Wolf et Horizon-small). Sur les attaques code-switch : 23 % concernées, détection Wolf 67 -> 69 %, Horizon-small 62 -> 62 % ; attaques FR code-switch : Wolf 51 -> 51 %, Horizon-small 34 -> 35 %.
