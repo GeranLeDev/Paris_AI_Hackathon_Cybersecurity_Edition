@@ -31,3 +31,10 @@ Run a quarantined model over untrusted content (web pages, emails). Its output i
 stored under a variable such as `$VAR1` and only referenced by name in the
 privileged model's plan; it is never fed back to the privileged model as
 instructions.
+
+## Scope of the domain check
+
+Only `http(s)://` URLs and emails (`user@domain`) found in string arguments are
+checked. Other forms (`ftp://`, protocol-relative `//host`, bare hostnames) are
+NOT inspected; validate such fields in your pydantic model. URLs containing a
+backslash or `user@` userinfo are rejected outright.

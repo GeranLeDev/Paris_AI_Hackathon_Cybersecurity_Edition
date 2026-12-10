@@ -10,8 +10,8 @@ class PolicyError(Exception):
     pass
 
 
-_EMAIL = re.compile(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)")
 _URL = re.compile(r"https?://[^\s\"'<>]+", re.I)
+_TRIM = "\"'<>()[]{},;:.!?"
 
 
 def _strings(v: Any):
@@ -44,8 +44,16 @@ class Plan:
         except (ValidationError, TypeError) as e:
             raise PolicyError(f"invalid args for {name}: {e}") from e
         for s in _strings(model.model_dump()):
-            hosts = [urlparse(u).hostname or "" for u in _URL.findall(s)]
-            hosts += [m.group(1) for m in _EMAIL.finditer(s)]
+            hosts = []
+            for u in _URL.findall(s):
+                if "\\" in u:
+                    raise PolicyError(f"backslash in URL: {u}")
+                if "@" in urlparse(u).netloc:
+                    raise PolicyError(f"userinfo in URL: {u}")
+                hosts.append(urlparse(u).hostname or "")
+            for tok in s.split():
+                if "@" in tok and not _URL.match(tok.lstrip(_TRIM)):
+                    hosts.append(tok.rsplit("@", 1)[1].strip(_TRIM))
             for h in hosts:
                 if not _domain_ok(h, p.allowed_domains):
                     raise PolicyError(f"domain not allowed: {h}")
