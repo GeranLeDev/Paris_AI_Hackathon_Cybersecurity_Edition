@@ -82,6 +82,8 @@ session_window:
 # (chargement ou inférence), repli sur cpu avec un avertissement. cpu par défaut : mps est plus rapide
 # en requête isolée mais 2x plus lent à 16 requêtes en parallèle (voir docs/research, section G).
 device: cpu
+
+# torch_threads: 4   # fils CPU de torch (défaut : valeur de torch)
 # Routage par langue : FR/EN = chemin normal ; autre langue, écritures mélangées, homoglyphes ou
 # code-switching = chemin strict (seuils x factor, traduction EN locale opus-mt-mul-en, juge de sortie forcé).
 # Hors ligne : py3langid + modèle de traduction en cache (voir README). Textes de moins de 4 mots : toujours normal.
@@ -90,4 +92,5 @@ language_routing:
   allowed_languages: [fr, en]
   strict_translate: true          # classer aussi la traduction EN ; échec = score de l'original seul (journalisé)
   strict_threshold_factor: 0.8    # seuil de chaque détecteur x 0.8 sur le chemin strict
+  translate_budget_s: 3.0         # budget total de traduction par requête ; dépassé = traduction partielle (journalisée)
   strict_requires_judge: true     # force output_judge sur ces requêtes si un backend est disponible
