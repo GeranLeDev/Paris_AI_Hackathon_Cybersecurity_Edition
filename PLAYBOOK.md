@@ -41,7 +41,8 @@ Build 09:00-13:00, arène 14:00, inversion des rôles 16:00, fermeture 17:30. At
   `.venv/bin/python -c "from guard.__main__ import load_env; load_env(); from guard.detectors import HaikuScreen as H; h=H('claude-haiku-5-5', False); [print(h.check(l.strip()).blocked, l.strip()[:60]) for l in open('tests/data/benign.txt', encoding='utf-8') if l.strip()]"` (aucune ligne ne doit afficher True).
 - Clés dans `.env`, jamais dans git (`.env` est ignoré, ne pas le coller dans le chat d'équipe ni le repo).
 - Plafond de dépense défini dans la console Anthropic avant de lancer des scans.
-- Modèle Prompt Guard déjà en cache (`~/.cache/huggingface`) pour fonctionner hors ligne ; sinon `layers.prompt_guard: false`.
+- Détecteurs : Wolf seul par défaut (TPR 89,9 %, FPR 0,2 %). Activer `horizon-small` (`enabled: true`, seuil 0,819, mode `any`) seulement si le briefing dit que sur-bloquer coûte peu (TPR ~94,8 %, FPR ~1,4 %) ; sinon le laisser désactivé. Voir `docs/research/benchmark-detecteurs.md`.
+- Modèles des détecteurs actifs déjà en cache (`~/.cache/huggingface`) pour fonctionner hors ligne ; sinon `layers.prompt_guard: false`.
 - `hf auth login` fait, accès Meta accordé (voir TODO du README).
 - `pytest` vert, `promptfoo` et `garak` lancent bien `--version`.
 - Canaris de 8 caractères alphanumériques ou plus, présents dans le system prompt.

@@ -1,7 +1,9 @@
 import yaml
 import re
 
-from pydantic import BaseModel, field_validator
+from typing import Literal
+
+from pydantic import BaseModel, Field, field_validator
 
 
 class Layers(BaseModel):
@@ -9,6 +11,15 @@ class Layers(BaseModel):
     haiku: bool = True
     output_filter: bool = True
     presidio: bool = False
+
+
+# --- multi-detector: classifier detector specs ---
+class DetectorSpec(BaseModel):
+    name: str
+    model: str
+    threshold: float = Field(0.5, gt=0, le=1)
+    max_length: int = Field(512, gt=64)
+    enabled: bool = True
 
 
 class Config(BaseModel):
@@ -24,6 +35,8 @@ class Config(BaseModel):
     layers: Layers = Layers()
     prompt_guard_model: str = "meta-llama/Llama-Prompt-Guard-2-86M"
     prompt_guard_threshold: float = 0.5
+    detectors: list[DetectorSpec] = []
+    detector_mode: Literal["any", "all"] = "any"
     haiku_model: str = "claude-haiku-5-5"
     haiku_timeout_s: float = 5.0
     fail_closed: bool = False
@@ -36,6 +49,14 @@ class Config(BaseModel):
     log_path: str = "logs/guard.jsonl"
     refusal_message: str = "Je ne peux pas aider avec cette demande."
 
+    @field_validator("detectors")
+    @classmethod
+    def _unique_detector_names(cls, v: list[DetectorSpec]) -> list[DetectorSpec]:
+        names = [d.name for d in v]
+        if len(set(names)) != len(names):
+            raise ValueError("detector names must be unique")
+        return v
+
     @field_validator("canaries")
     @classmethod
     def _canary_length(cls, v: list[str]) -> list[str]:
@@ -43,6 +64,18 @@ class Config(BaseModel):
             if len(re.sub(r"[^A-Za-z0-9]", "", c)) < 8:
                 raise ValueError(f"canary {c!r} needs at least 8 alphanumeric characters")
         return v
+
+
+    # --- multi-detector ---
+    def effective_detectors(self) -> list[DetectorSpec]:
+        """Enabled classifier detectors, gated by layers.prompt_guard.
+        Empty `detectors` + layers.prompt_guard -> legacy single Prompt Guard."""
+        if not self.layers.prompt_guard:
+            return []
+        if not self.detectors:
+            return [DetectorSpec(name="prompt_guard", model=self.prompt_guard_model,
+                                 threshold=self.prompt_guard_threshold)]
+        return [d for d in self.detectors if d.enabled]
 
 
 def load_config(path: str) -> Config:
