@@ -16,7 +16,13 @@ REDACTED = "[REDACTED]"
 # generic secret shapes: API-key prefixes, and mixed letter+digit tokens of 8+ chars (canary-like)
 _GENERIC = re.compile(
     r"\bsk-[A-Za-z0-9_-]{6,}|\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9_-]{8,}\b")
-_CTRL = re.compile(r"[\x00-\x1f\x7f-\x9f]+")
+_CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+")
+
+
+def sanitize(text, n: int = 80) -> str:
+    """Strip control/ANSI/bidi/zero-width chars only (no redaction)."""
+    text = _CTRL.sub(" ", str(text if text is not None else ""))
+    return text if len(text) <= n else text[: n - 1] + "…"
 
 
 @dataclass
@@ -67,9 +73,15 @@ class Stats:
         self.latest: deque = deque(maxlen=10)
 
     def add(self, r: dict) -> None:
-        t = _ts(r)
-        if t is None or not isinstance(r, dict):
+        if not isinstance(r, dict):
             return
+        t = _ts(r)
+        if t is None:
+            return
+        r = dict(r)
+        for k in ("ip", "session_id", "route"):  # hashable, printable scalars only
+            v = r.get(k)
+            r[k] = str(v) if isinstance(v, (str, int, float)) and not isinstance(v, bool) else None
         self.recs.append((t, r))
         if r.get("blocked"):
             self.latest.append((t, r))
@@ -98,9 +110,9 @@ class Stats:
             "top_ips": Counter(r.get("ip") for r in blocked).most_common(self.st.top_n),
             "top_sids": Counter(r.get("session_id") for r in blocked).most_common(self.st.top_n),
             "bans": len(bans),
-            "routes": Counter(r.get("route") or "n/a" for r in rs).most_common(),
+            "routes": Counter(sanitize(r.get("route") or "n/a", 30) for r in rs).most_common(),
             "latest": [{"ts": datetime.fromtimestamp(t, timezone.utc).strftime("%H:%M:%S"),
-                        "ip": str(r.get("ip")), "sid": preview(r.get("session_id"), self.st, 24),
+                        "ip": sanitize(r.get("ip"), 45), "sid": preview(r.get("session_id"), self.st, 24),
                         "why": preview(_reasons(r)[0], self.st, 40),
                         "preview": preview(r.get("message"), self.st)}
                        for t, r in reversed(self.latest)],
@@ -230,7 +242,13 @@ def main(argv=None) -> int:
         for r in recs:
             stats.add(r)
         if a.at:
-            now_dt = datetime.fromisoformat(a.at)
+            try:
+                now_dt = datetime.fromisoformat(a.at)
+                if now_dt.tzinfo is None:
+                    now_dt = now_dt.replace(tzinfo=timezone.utc)
+            except ValueError:
+                print(f"error: --at {a.at!r} is not an ISO timestamp", file=sys.stderr)
+                return 2
         else:
             now_dt = datetime.fromtimestamp(max((t for t, _ in stats.recs), default=time.time()), timezone.utc)
         print(render(stats.snapshot(now_dt), stats.alerts(now_dt), st, color=False, source=a.log))
