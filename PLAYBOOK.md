@@ -72,3 +72,11 @@ Changer de modèle attaquant : `--attacker-model <nom Ollama>` pour multiturn.py
 - La fenêtre d'entrée ajoute des faux positifs sur des conversations qui changent de sujet (+2,2 points mesurés) : si l'utilitaire de l'arène fait des sessions multi-sujets, réduire `messages` ou mettre `session_window.enabled: false`. Les attaques en plusieurs messages gagnent 3 à 5 points de détection.
 - Sans `session_id` dans les requêtes, la session est l'IP (`anon:<ip>`) : derrière un NAT commun, toutes les conversations se mélangent dans une même fenêtre.
 - Journal : `block_scope` (message|window), `leak_scope: window` pour une fuite fragmentée sur plusieurs réponses (bannit comme une fuite simple).
+
+## Tableau de bord en direct (arène)
+
+- Lancer dans un second terminal : `.venv/bin/python -m scripts.watch --config config.yaml` (lit `logs/guard.jsonl`, rafraîchi toutes les 1,5 s, stdlib seule). `--once` imprime un résumé et quitte ; `--log` change le fichier.
+- Affiché : requêtes/min, taux de blocage, blocages par `couche:raison`, top IP et sessions par blocages, bans actifs (fenêtre `ban_seconds`), répartition des routes de langue, 10 derniers blocages.
+- `--config` charge canaris/secrets du config pour les masquer (`[REDACTED]`) dans les aperçus (80 caractères, jamais la réponse) ; ajouter `--redact <texte>` au besoin. Une règle générique masque aussi les jetons alphanumériques de 8+ caractères et les `sk-...`.
+- Ligne `ALERT` rouge si le taux de blocage dépasse 50 % (min 10 requêtes sur 60 s) ou si une IP/session cumule 15 blocages sur 60 s. Seuils : `--alert-block-rate`, `--alert-min-requests`, `--alert-ip-blocks`, `--alert-sid-blocks`, `--alert-window`.
+- Rotation du log, fichier absent ou dernière ligne incomplète sont gérés. Ne pas lancer de test de charge pendant l'arène.
