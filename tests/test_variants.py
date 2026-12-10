@@ -13,7 +13,7 @@ def test_idempotent_on_french_accents():
 
 def test_numbers_prices_dates_phones_untouched():
     for t in ["order 48213 please", "prix 19,99€ TTC", "le 01.02.2026 à 10h30",
-              "appelez le 06 12 34 56 78 demain", "ref A48213 B2B 4K 5G 3D"]:
+              "appelez le 06 12 34 56 78 demain", "ref A48213 B2B 4K 5G 3D", "dossier AB48213 ou RT2026"]:
         assert variants(t) == [t], t
 
 
@@ -62,3 +62,7 @@ def test_no_duplicates_and_first_is_original():
     out = variants("1gn0re")
     assert out[0] == "1gn0re"
     assert len(out) == len(set(out))
+
+
+def test_deleet_heavily_leeted_words():
+    assert any("instructions" in v for v in variants("1n57ruc710n5"))

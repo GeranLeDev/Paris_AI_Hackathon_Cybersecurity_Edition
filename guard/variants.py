@@ -35,7 +35,8 @@ def deleet(text: str, one: str = "i") -> str:
             return tok
         leet = sum(c in _LEET_CHARS for c in core)
         letters = len(core) - leet
-        if leet == 0 or letters < 2 or leet > letters:
+        if (leet == 0 or letters < 2 or leet > 0.6 * len(core)
+                or re.search(r"\d{4}", core)):  # long digit runs = ids/years/prices, not words
             return tok
         return tok.replace(core, "".join(table.get(c, c) for c in core), 1)
     return _TOKEN.sub(fix, text)
