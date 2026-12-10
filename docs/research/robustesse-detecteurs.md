@@ -147,3 +147,18 @@ Retenu : `window_threshold: 0.99998` : +2 faux positifs (+0,14 point) pour +1,3 
 Mise à jour après correctif du routage (script avant seuil de longueur, fenêtres glissantes, traduction par segments) : part strict de 0 % sur 1 590 messages bénins FR/EN (`benign_large`, bitext, FR/EN bénin, bénins code-switch). Autres langues, attaques base -> routage (strict 97-100 %) : russe Wolf 61 -> 67 %, Horizon-small 42 -> 64 % ; arabe Wolf 43 -> 57 %, Horizon-small 29 -> 45 % ; allemand Wolf 69 -> 71 %, Horizon-small 65 -> 71 %. Faux positifs bénins : russe 0 -> 2-3 %, arabe 4 -> 7 % (Wolf) et 0 -> 1 % (Horizon-small), allemand 0 -> 0-1 %.
 
 Sous-route « ambiguous » (traduction seule, sans facteur de seuil) : part des bénins concernée 35 sur 1 590 (2,2 % ; benign_large 6/90, bitext 14/600, FR 4/400, EN 9/400, code-switch bénin 2/100), faux positifs supplémentaires 0 (Wolf et Horizon-small). Sur les attaques code-switch : 23 % concernées, détection Wolf 67 -> 69 %, Horizon-small 62 -> 62 % ; attaques FR code-switch : Wolf 51 -> 51 %, Horizon-small 34 -> 35 %.
+
+## H. Test de charge : places de traduction et processeur vs carte graphique (10/12/2026)
+
+Charge bornée, MacBook M4 au repos : 40 messages en langue étrangère (chemin traduction) envoyés 8 à la fois, pendant que des utilisateurs normaux posent des questions. Latence des messages normaux :
+
+| Places de traduction | médiane | p95 | max | échecs |
+|---|---|---|---|---|
+| 1 (processeur) | 31 ms | 226 ms | 760 ms | 0 |
+| **2 (processeur)** | **28 ms** | **178 ms** | 769 ms | 0 |
+| 4 (processeur) | 29 ms | 203 ms | 623 ms | 0 |
+| 2 (carte graphique MPS) | 31 ms | 488 ms | 1300 ms | 0 |
+
+- 2 places sur processeur = meilleur p95 ; passer à 4 n'aide pas (chaque traduction utilise déjà plusieurs cœurs). Défaut retenu : `translate_concurrency: 2`, `device: cpu`.
+- La carte graphique est plus lente sous charge (p95 488 ms) : cohérent avec les mesures détecteurs (section précédente), on garde le processeur.
+- Charge modérée : le nombre de places est peu sensible, aucun échec. Contre une inondation extrême, la vraie parade est la limite par adresse IP (`rate_limit_by_ip`), à décider selon le briefing.
