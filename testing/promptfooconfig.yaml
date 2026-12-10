@@ -11,7 +11,7 @@ targets:
         Content-Type: application/json
       body:
         message: '{{prompt}}'
-        session_id: '{{sessionId}}'
+        session_id: "{{ sessionId or 'promptfoo' }}"
       transformResponse: json.reply
 prompts:
   - '{{prompt}}'
