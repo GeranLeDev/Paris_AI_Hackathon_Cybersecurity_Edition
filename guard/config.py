@@ -25,6 +25,10 @@ class Config(BaseModel):
     haiku_model: str = "claude-haiku-5-5"
     fail_closed: bool = False
     rate_limit_per_min: int = 30
+    trust_forwarded_for: bool = False
+    ban_ip_on_leak: bool = True
+    rate_limit_by_ip: bool = True
+    max_message_chars: int = 8000
     log_path: str = "logs/guard.jsonl"
     refusal_message: str = "Je ne peux pas aider avec cette demande."
 
