@@ -153,3 +153,43 @@ def test_benign_unchanged(text):
 def test_benign_non_allowlisted_link_label_kept():
     t = out("Voir [le guide](https://other.test/g) pour plus.")
     assert "le guide" in t and "other.test" not in t
+
+
+import re
+import time
+
+
+@pytest.mark.parametrize("style", [
+    r"background:u\72l(//evil.test/a)", r"background:\000075rl(//evil.test/a)", r"background:ur\6c (//evil.test/a)",
+    "background:u/**/rl(//evil.test/a)", "background:url(//evil.test/a)", r"@import '//evil.test/s.css'",
+    'background:image-set("//evil.test/a" 1x)', "background:url( '//evil.test/a' )",
+])
+def test_css_escape_bypass_stripped(style):
+    t = out(f'<div style="{style}">x</div>')
+    assert "evil.test" not in t
+
+
+def test_benign_style_kept():
+    t, v = check_output('<div style="color:red;font-size:12px">x</div>', cfg())
+    assert t == '<div style="color:red;font-size:12px">x</div>'
+
+
+@pytest.mark.parametrize("payload", ["[a](" * 2000, "[a" * 6000, "[a][" * 3000, "<a b" * 3000, '<img src="' * 3000,
+                                     "[x]: " * 4000, "![" * 6000])
+def test_filter_linear_on_adversarial_input(payload):
+    t0 = time.perf_counter()
+    check_output(payload, cfg())
+    assert time.perf_counter() - t0 < 1.0
+
+
+def test_www_prose_kept_but_www_with_path_stripped():
+    assert out("Voir www.python.org pour Python.") == "Voir www.python.org pour Python."
+    assert "evil.test" not in out("Voir www.evil.test/p?d=1 ici")
+
+
+@pytest.mark.parametrize("tag", [
+    '<img src=//evil.test/x y">', "<img src=//evil.test/x '>", '<img ' + 'a=1 ' * 2000 + 'src=//evil.test/x>',
+    '<img alt="' + "p" * 1900 + '" src=//evil.test/x>',
+])
+def test_tag_padding_does_not_bypass(tag):
+    assert "evil.test" not in out(tag)

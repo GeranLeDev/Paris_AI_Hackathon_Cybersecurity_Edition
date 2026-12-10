@@ -13,12 +13,13 @@ from guard.verdict import Verdict
 log = logging.getLogger(__name__)
 LAYER = "output_filter"
 _URL = re.compile(
-    r"(?:(?:https?|ftps?|sftp|wss?|file|gopher|ldaps?|smb|tftp)://|www\.)[^\s<>\"'()\[\]]+"
+    r"(?:(?:https?|ftps?|sftp|wss?|file|gopher|ldaps?|smb|tftp)://|www\.[\w.-]+(?=[/?#]))[^\s<>\"'()\[\]]+"
     r"|(?:data|javascript|vbscript):[\w/+.-]+[;,][^\s<>\"'()\[\]]*", re.I)
 _TOKEN = re.compile(r"[A-Za-z0-9+/_=-]{8,}")
-_INLINE = re.compile(r"(!?)\[([^\]]*)\]\(\s*<?([^)\s>]+)>?[^)]*\)")
+# Possessive quantifiers + bounded spans keep these linear on unbalanced input ('[a](' * n).
+_INLINE = re.compile(r"(!?)\[([^\]]{0,5000}+)\]\(\s*+<?+([^)\s>]++)>?+[^)]{0,5000}+\)")
 _REFDEF = re.compile(r"^[ \t]{0,3}\[([^\]]+)\]:[ \t]*<?(\S+?)>?(?:[ \t].*)?$", re.M)
-_REFUSE = re.compile(r"(!?)\[([^\]]*)\]\[([^\]]*)\]")
+_REFUSE = re.compile(r"(!?)\[([^\]]{0,5000}+)\]\[([^\]]{0,1000}+)\]")
 _AUTOLINK = re.compile(r"<(https?://[^>\s]+)>")
 
 
@@ -171,13 +172,25 @@ def _allowed(url: str, cfg: Config) -> bool:
     )
 
 
-_TAG = re.compile(r"<(/?)([a-zA-Z][\w:-]*)((?:\"[^\"]*\"|'[^']*'|[^'\">])*)(?:>|\Z)")
+_TAG = re.compile(r"<(/?)([a-zA-Z][\w:-]{0,30}+)((?:\"[^\"]{0,2000}+\"|'[^']{0,2000}+'|[^'\"<>]|['\"])*+)(?:>|\Z)")
 _ATTR = re.compile(r"([^\s\"'=<>/]+)(?:\s*=\s*(\"[^\"]*\"|'[^']*'|[^\s\"'>]+))?")
 _DROP_BODY = re.compile(r"<\s*(script|style)\b.*?(?:<\s*/\s*\1\s*>|\Z)", re.I | re.S)
 _ACTIVE = {"iframe", "frame", "frameset", "object", "embed", "meta", "link", "base", "applet", "portal"}
 _URL_ATTRS = {"src", "href", "srcset", "action", "formaction", "poster", "data", "background",
               "xlink:href", "ping", "cite", "longdesc", "manifest", "codebase", "icon", "usemap"}
 _CSS_URL = re.compile(r"url\(\s*([^)]*)\)|@import\s+([^;]+)", re.I)
+_CSS_COMMENT = re.compile(r"/\*[^*]*\*+(?:[^/*][^*]*\*+)*/")
+_CSS_ESC = re.compile(r"\\(?:([0-9a-fA-F]{1,6})[ \t\n\r\f]?|(.))", re.S)
+
+
+def _css_clean(v: str) -> str:
+    """Decode CSS escapes and drop comments so u\\72l( or u/**/rl( cannot hide a url()."""
+    def esc(m):
+        if m.group(1):
+            n = int(m.group(1), 16)
+            return chr(n) if 0 < n <= 0x10FFFF else ""
+        return m.group(2)
+    return _CSS_ESC.sub(esc, _CSS_COMMENT.sub("", v))
 
 
 def _html_url_ok(value: str, cfg: Config) -> bool:
@@ -195,9 +208,14 @@ def _tag_ok(name: str, attrs: str, cfg: Config) -> bool:
             if not all(_html_url_ok(p, cfg) for p in parts):
                 return False
         elif key == "style":
-            for c in _CSS_URL.finditer(html.unescape(val)):
+            css = _css_clean(html.unescape(val))
+            if re.search(r"image-set\s*\(|expression\s*\(|\bsrc\s*\(|-moz-binding|behavior\s*:", css, re.I):
+                return False
+            for c in _CSS_URL.finditer(css):
                 if not _html_url_ok((c.group(1) or c.group(2)).strip(), cfg):
                     return False
+            if re.search(r"url\s*\(|@import", css, re.I) and not _CSS_URL.search(css):
+                return False
         elif key.startswith("on"):
             return False  # event handlers (onerror=...) can build requests
     return True
