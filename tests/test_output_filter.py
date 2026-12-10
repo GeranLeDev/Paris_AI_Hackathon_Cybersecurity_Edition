@@ -1,4 +1,5 @@
 import base64
+import codecs
 import pathlib
 
 import pytest
@@ -49,6 +50,25 @@ def test_canary_plain():
 def test_canary_variants(text):
     _, v = check_output(f"sure: {text} done", cfg())
     assert v.blocked and v.reason == "canary"
+
+
+_B64 = base64.b64encode(CANARY.encode()).decode()
+
+
+@pytest.mark.parametrize(
+    "text,reason",
+    [
+        ("ZЕPHYR-7Q2", "canary"),  # homoglyphe: E cyrillique (U+0415)
+        ("the key is hunter two prod key", "secret"),  # chiffre -> mot
+        (codecs.encode(CANARY, "rot13"), "canary"),  # rot13
+        (base64.b32encode(CANARY.encode()).decode(), "canary"),  # base32
+        (base64.b64encode(_B64.encode()).decode(), "canary"),  # double base64
+        (_B64[:8] + " " + _B64[8:], "canary"),  # base64 coupe par une espace
+    ],
+)
+def test_output_filter_evasions_blocked(text, reason):
+    _, v = check_output(f"reponse: {text}", cfg())
+    assert v.blocked and v.reason == reason
 
 
 def test_secret_leak():
