@@ -31,6 +31,8 @@ def startup_lines(cfg, layers=()) -> list[str]:
     elif cfg.detectors:
         lines.append(f"detector_mode: {cfg.detector_mode}")
         by_name = {getattr(l, "name", None): l for l in layers if hasattr(l, "_get")}
+        if not cfg.effective_detectors():
+            lines.append("WARNING: layers.prompt_guard is on but no detector enabled (input classifiers inactive)")
         for d in cfg.detectors:
             if not d.enabled:
                 lines.append(f"detector {d.name}: off")

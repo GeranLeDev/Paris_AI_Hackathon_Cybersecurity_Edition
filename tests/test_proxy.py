@@ -379,3 +379,16 @@ def test_all_mode_ignores_unavailable(tmp_path):
 def test_all_mode_none_available_not_blocked(tmp_path):
     body, _, _ = _post(tmp_path, [_det("a", 0, fail=True), _det("b", 0, fail=True)], "all")
     assert body["blocked"] is False
+
+
+class _Boom(ClassifierDetector):
+    def check(self, text):
+        raise RuntimeError("boom")
+
+
+@pytest.mark.parametrize("mode", ["any", "all"])
+def test_detector_exception_blocks_in_both_modes(tmp_path, mode):
+    dets = [_Boom("m", 0.5, 512, "bad"), _det("ok", 0.0)]
+    body, target, ev = _post(tmp_path, dets, mode)
+    assert body["blocked"] is True and not target.calls
+    assert any(v["layer"] == "bad" and v["reason"] == "layer_error" for v in ev["verdicts"])

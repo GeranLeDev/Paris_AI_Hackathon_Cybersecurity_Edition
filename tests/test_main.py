@@ -68,3 +68,16 @@ def test_startup_lines_per_detector():
     assert any(l.startswith("detector wolf: on") and "w" in l for l in lines)
     assert any(l.startswith("detector hz: unavailable") for l in lines)
     assert not any(l.startswith("prompt_guard") for l in lines)
+
+
+def test_build_layers_legacy_fallback():
+    c = cfg(prompt_guard_model="legacy-m", prompt_guard_threshold=0.7, layers={"prompt_guard": True, "haiku": False})
+    layers = m.build_layers(c)
+    assert len(layers) == 1
+    d = layers[0]
+    assert (d.model_id, d.threshold, d.max_length, d.name) == ("legacy-m", 0.7, 512, "prompt_guard")
+
+
+def test_startup_warns_when_no_detector_enabled():
+    c = cfg(detectors=[{"name": "a", "model": "m", "enabled": False}], layers={"prompt_guard": True, "haiku": False})
+    assert any(l.startswith("WARNING") and "no detector enabled" in l for l in m.startup_lines(c, []))

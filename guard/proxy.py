@@ -110,13 +110,17 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         text = normalize(body.message)
         # --- multi-detector: classifier detectors (any/all), every verdict logged ---
         cls_verdicts = []
+        det_error = False
         for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
             try:
                 v = await to_thread.run_sync(det.check, text)
             except Exception:
                 v = Verdict(True, det.name, "layer_error", 1.0)
+                det_error = True  # fail closed in any AND all mode
             rec(v)
             cls_verdicts.append(v)
+        if det_error:
+            return await refuse()
         avail = [v for v in cls_verdicts if v.reason != "unavailable"]
         if avail and (any(v.blocked for v in avail) if cfg.detector_mode == "any"
                       else all(v.blocked for v in avail)):

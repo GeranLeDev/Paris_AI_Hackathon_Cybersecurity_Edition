@@ -71,3 +71,16 @@ def test_example_config_detectors():
     assert not by["prompt-guard-2"].enabled and by["prompt-guard-2"].max_length == 512
     assert [s.name for s in c.effective_detectors()] == ["wolf"]
     assert c.detector_mode == "any"
+
+
+@pytest.mark.parametrize("ds", [
+    [{"name": "a", "model": "m"}, {"name": "a", "model": "n"}],
+    [{"name": "a", "model": "m", "max_length": 64}],
+    [{"name": "a", "model": "m", "threshold": 0}],
+    [{"name": "a", "model": "m", "threshold": 1.5}],
+])
+def test_detector_spec_validation(ds):
+    with pytest.raises(ValidationError):
+        _cfg(detectors=ds)
+    # disabled specs are validated too
+    assert _cfg(detectors=[{"name": "a", "model": "m", "threshold": 1}]).detectors[0].threshold == 1

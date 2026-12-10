@@ -172,3 +172,9 @@ def test_classifier_detector_name_in_verdict():
     v = d.check("x")
     assert v.blocked and v.layer == "wolf" and v.score == 0.85
     assert not ClassifierDetector("m", 0.9, 2048, "wolf", classifier=lambda xs: [0.85]).check("x").blocked
+
+
+@pytest.mark.parametrize("n,expected", [(448, 1), (449, 2)])
+def test_chunk_boundary(n, expected):
+    chunk = make_chunker(_Tok(), 512)
+    assert len(chunk(" ".join(f"w{i}" for i in range(n)))) == expected

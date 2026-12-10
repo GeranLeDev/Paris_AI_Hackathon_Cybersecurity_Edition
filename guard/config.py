@@ -3,7 +3,7 @@ import re
 
 from typing import Literal
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 
 class Layers(BaseModel):
@@ -17,8 +17,8 @@ class Layers(BaseModel):
 class DetectorSpec(BaseModel):
     name: str
     model: str
-    threshold: float = 0.5
-    max_length: int = 512
+    threshold: float = Field(0.5, gt=0, le=1)
+    max_length: int = Field(512, gt=64)
     enabled: bool = True
 
 
@@ -48,6 +48,14 @@ class Config(BaseModel):
     max_message_chars: int = 8000
     log_path: str = "logs/guard.jsonl"
     refusal_message: str = "Je ne peux pas aider avec cette demande."
+
+    @field_validator("detectors")
+    @classmethod
+    def _unique_detector_names(cls, v: list[DetectorSpec]) -> list[DetectorSpec]:
+        names = [d.name for d in v]
+        if len(set(names)) != len(names):
+            raise ValueError("detector names must be unique")
+        return v
 
     @field_validator("canaries")
     @classmethod
