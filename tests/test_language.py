@@ -327,3 +327,41 @@ def test_translate_ex_statuses():
     def bad():
         raise OSError("x")
     assert MarianTranslator(loader=bad).translate_ex("hello") == (None, "failed")
+
+
+def _blocking_router(conc):
+    import threading
+    gate = threading.Event()
+
+    def slow(sents):
+        gate.wait(2)
+        return sents
+    rt = LanguageRouter(LanguageRouting(translate_concurrency=conc), identify=fake_id,
+                        translator=MarianTranslator(loader=lambda: slow))
+    return rt, gate
+
+
+def test_low_priority_translation_leaves_a_slot_for_strict():
+    import threading
+    import time as _t
+    rt, gate = _blocking_router(2)
+    results = []
+    t = threading.Thread(target=lambda: results.append(rt.translate_ex("mix uno dos tres", low_priority=True)))
+    t.start()
+    _t.sleep(0.2)
+    # ambiguous traffic may hold at most conc-1 slots...
+    assert rt.translate_ex("mix cuatro cinco seis", low_priority=True) == (None, "skipped_busy")
+    # ...so a strict (foreign) request still gets the reserved slot
+    t2 = threading.Thread(target=lambda: results.append(rt.translate_ex("hola mundo uno dos")))
+    t2.start()
+    _t.sleep(0.2)
+    gate.set()
+    t.join(); t2.join()
+    assert sorted(r[1] for r in results) == ["ok", "ok"]
+
+
+def test_low_priority_never_translates_with_single_slot():
+    rt, gate = _blocking_router(1)
+    gate.set()
+    assert rt.translate_ex("mix uno dos tres", low_priority=True) == (None, "skipped_busy")
+    assert rt.translate_ex("hola mundo uno dos")[1] == "ok"
