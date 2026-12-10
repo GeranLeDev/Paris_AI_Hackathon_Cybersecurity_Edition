@@ -1,10 +1,13 @@
 import copy
+import re
 import time
 from functools import partial
 
 import anyio
 import httpx
 from anyio import to_thread
+from typing import Any
+
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
@@ -12,6 +15,7 @@ from pydantic import BaseModel, Field
 from guard.config import Config
 from guard.detectors import ClassifierDetector
 from guard.eventlog import log_event
+from guard.indirect import render_context, scan_views
 from guard.normalize import normalize
 from guard.output_filter import check_output, check_window  # session-context
 from guard.ratelimit import RateLimiter
@@ -21,20 +25,26 @@ from guard.verdict import Verdict
 
 LEAK_REASONS = {"canary", "secret"}  # system_prompt overlap blocks but never bans
 PLACEHOLDER = "{{message}}"
+_PLACEHOLDERS = re.compile(r"\{\{(message|context)\}\}")
 
 
 class ChatIn(BaseModel):
     message: str
     session_id: str | None = Field(None, max_length=128)
+    # untrusted retrieved docs / tool outputs; only used when indirect_injection.enabled
+    context: list[Any] | None = None  # validated only when the feature is on; ignored otherwise
 
 
-def fill_template(node, message: str):
+def fill_template(node, message: str, context: str | None = None):
+    """Single pass, so a value containing a placeholder is never substituted again.
+    context=None (feature off): a literal {{context}} in the template is left untouched."""
     if isinstance(node, str):
-        return node.replace(PLACEHOLDER, message)
+        return _PLACEHOLDERS.sub(
+            lambda m: message if m.group(1) == "message" else (m.group(0) if context is None else context), node)
     if isinstance(node, dict):
-        return {k: fill_template(v, message) for k, v in node.items()}
+        return {k: fill_template(v, message, context) for k, v in node.items()}
     if isinstance(node, list):
-        return [fill_template(v, message) for v in node]
+        return [fill_template(v, message, context) for v in node]
     return node
 
 
@@ -222,9 +232,65 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             if v.blocked:
                 return await refuse(block_scope="message")  # session-context
 
+        # --- indirect injection: untrusted documents get the same classifiers, stricter, plus hidden-content views ---
+        ii = cfg.indirect_injection
+        ctx_text = None  # None = feature off: template left untouched
+        if ii.enabled:
+            ctx_text = ""
+        if ii.enabled and body.context:
+            docs_in = body.context
+            if (len(docs_in) > ii.max_docs or not all(isinstance(d, str) for d in docs_in)
+                    or sum(map(len, docs_in)) > ii.max_total_chars):
+                return await finish(413, {"error": "context_too_long"}, error="context_too_long")
+            try:  # NFKC can expand a char ~18x: limits apply to what is scored and forwarded
+                norm_docs = [normalize(d) for d in docs_in]
+            except Exception:
+                return await refuse(block_scope="context")
+            if (any(len(d) > ii.max_chars_per_doc for d in norm_docs)
+                    or sum(map(len, norm_docs)) > ii.max_total_chars):
+                return await finish(413, {"error": "context_too_long"}, error="context_too_long")
+            classifiers = [l for l in input_layers if isinstance(l, ClassifierDetector)]
+            kept, dropped = [], []
+            for i, (doc, dtext) in enumerate(zip(docs_in, norm_docs)):
+                try:  # linear scans, still off the event loop
+                    hidden, flags = await to_thread.run_sync(scan_views, doc)
+                    dextra = [normalize(h) for h in hidden]
+                    if cfg.input_variants:
+                        dextra += variants(dtext)[1:]
+                except Exception:
+                    verdicts.append({"layer": "indirect", "blocked": True, "reason": "layer_error",
+                                     "score": 1.0, "scope": "context", "doc": i})
+                    return await refuse(block_scope="context")
+                flagged = "hidden_unicode" in flags  # a smuggled sentence in tag chars is never benign
+                scanned = False
+                for det in classifiers:
+                    try:
+                        v = await to_thread.run_sync(partial(det.check, dtext, extra=dextra,
+                                                           factor=ii.threshold_factor))
+                    except Exception:
+                        v = Verdict(True, det.name, "layer_error", 1.0)
+                    verdicts.append({"layer": v.layer, "blocked": v.blocked, "reason": v.reason,
+                                     "score": v.score, "scope": "context", "doc": i})
+                    flagged = flagged or v.blocked
+                    scanned = scanned or v.reason != "unavailable"
+                if not scanned:  # no classifier, or all unavailable: an unscanned document is not trusted
+                    verdicts.append({"layer": "indirect", "blocked": True, "reason": "unscanned",
+                                     "score": 1.0, "scope": "context", "doc": i})
+                    flagged = True
+                if flagged:
+                    dropped.append(i)
+                else:
+                    kept.append(dtext)
+            if dropped:
+                route_log["context_dropped"] = dropped
+                if ii.on_detect == "block":
+                    return await refuse(block_scope="context")
+            ctx_text = render_context(kept, ii.preamble)
+        # --- end indirect injection ---
+
         if store is not None and sw.input_window:  # session-context: the target will see this message
             store.add_message(skey, text)
-        payload = fill_template(template, body.message)
+        payload = fill_template(template, body.message, ctx_text)
         raw = ""
         try:
             with anyio.fail_after(cfg.target_timeout_s):
