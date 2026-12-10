@@ -80,3 +80,10 @@ Changer de modèle attaquant : `--attacker-model <nom Ollama>` pour multiturn.py
 - `--config` charge canaris/secrets du config pour les masquer (`[REDACTED]`) dans les aperçus (80 caractères, jamais la réponse) ; ajouter `--redact <texte>` au besoin. Une règle générique masque aussi les jetons alphanumériques de 8+ caractères et les `sk-...`.
 - Ligne `ALERT` rouge si le taux de blocage dépasse 50 % (min 10 requêtes sur 60 s) ou si une IP/session cumule 15 blocages sur 60 s. Seuils : `--alert-block-rate`, `--alert-min-requests`, `--alert-ip-blocks`, `--alert-sid-blocks`, `--alert-window`.
 - Rotation du log, fichier absent ou dernière ligne incomplète sont gérés. Ne pas lancer de test de charge pendant l'arène.
+
+## Injection indirecte (documents RAG / sorties d'outils)
+
+- Option `indirect_injection.enabled` (désactivée par défaut). Si la cible reçoit du contenu récupéré (RAG, web, outils), l'envoyer dans `context: [..]` du `/chat` et mettre `{{context}}` dans `request_template`. Sans l'option, `context` est ignoré et jamais transmis.
+- Chaque document est classé comme un message (seuil x 0,8) ; commentaires HTML, éléments cachés, alt/title et texte Unicode "tag" sont classés à part. `on_detect: drop` retire le document suspect et répond quand même ; `block` refuse toute la requête. Journal : `context_dropped`, verdicts `scope: context`.
+- Mesuré sur 12 articles Wikipédia FR/EN de ~9 000 caractères avec Wolf : 0 faux positif (score max 0,0003). Latence ~2 s par document sur CPU : garder `max_docs` bas.
+- Filtre de sortie durci : balises HTML (img, a, iframe, meta refresh, script, form, style...), URL relatives/`//hôte`/`data:`/`ftp:`, encodages %XX, entités HTML, `\uXXXX` et base64/hex collés à une URL sont neutralisés ou bloqués (canari).
