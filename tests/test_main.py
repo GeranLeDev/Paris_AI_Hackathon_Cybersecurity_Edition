@@ -145,6 +145,20 @@ def test_build_judge_forced_for_strict_when_buildable(monkeypatch):
     assert m.build_judge(cfg(output_judge={"backend": "anthropic"})) is not None
 
 
+# --- session-context ---
+def test_startup_lines_device_and_session(monkeypatch):
+    from guard.detectors import ClassifierDetector
+    d = ClassifierDetector("m", 0.5, name="wolf", classifier=lambda xs: [0.0 for _ in xs])
+    d.device = None
+    c = cfg(layers={"prompt_guard": True, "haiku": False}, device="auto",
+            detectors=[{"name": "wolf", "model": "m"}])
+    lines = m.startup_lines(c, [d])
+    assert any(l.startswith("device: auto") and "wolf=cpu" in l for l in lines)
+    assert any(l.startswith("session_window: on") for l in lines)
+    off = m.startup_lines(cfg(layers={"prompt_guard": False, "haiku": False},
+                              session_window={"enabled": False}))
+    assert "session_window: off" in off and "device: cpu" in off
+
 def test_startup_warns_when_ollama_unreachable(monkeypatch):
     monkeypatch.setattr(m, "ollama_reachable", lambda url, timeout=1.0: False)
     j = m.build_judge(cfg())

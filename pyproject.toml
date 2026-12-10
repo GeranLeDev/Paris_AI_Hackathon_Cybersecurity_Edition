@@ -18,3 +18,4 @@ packages = ["guard", "mock_target", "agent_kit"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]

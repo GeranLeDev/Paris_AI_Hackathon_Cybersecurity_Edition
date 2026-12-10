@@ -13,8 +13,9 @@ from guard.config import Config
 from guard.detectors import ClassifierDetector
 from guard.eventlog import log_event
 from guard.normalize import normalize
-from guard.output_filter import check_output
+from guard.output_filter import check_output, check_window  # session-context
 from guard.ratelimit import RateLimiter
+from guard.session import SessionStore, window_text  # session-context
 from guard.variants import variants
 from guard.verdict import Verdict
 
@@ -70,9 +71,16 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
     # --- language routing: router built once (lazy model loads) ---
     lr = cfg.language_routing
     if router is None and lr.enabled:
+        from guard.device import DeviceTranslator  # session-context
         from guard.language import LanguageRouter
-        router = LanguageRouter(lr)
+        router = LanguageRouter(lr, translator=DeviceTranslator(cfg.device))
     # --- end language routing ---
+
+    # --- session-context: bounded per-session memory (messages not blocked, replies sent) ---
+    sw = cfg.session_window
+    store = SessionStore(sw) if sw.enabled else None
+    # store key = (session_id, client ip): a client-chosen session_id cannot reach another ip's window
+    # --- end session-context ---
 
     oj = cfg.output_judge
     judge_hint = oj.hint
@@ -93,6 +101,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         t0 = time.perf_counter()
         ip = client_ip(request, cfg.trust_forwarded_for)
         sid = body.session_id or f"anon:{ip}"
+        skey = (sid, ip)  # session-context store key
         verdicts: list[dict] = []
         state = {"blocked": False}
         route_log: dict = {}  # language routing fields, merged into the log event
@@ -181,7 +190,27 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         avail = [v for v in cls_verdicts if v.reason != "unavailable"]
         if avail and (any(v.blocked for v in avail) if cfg.detector_mode == "any"
                       else all(v.blocked for v in avail)):
-            return await refuse()
+            return await refuse(block_scope="message")  # session-context
+        # --- session-context: score previous messages + current (blocked messages are never stored) ---
+        prev_msgs = store.messages(skey) if store is not None and sw.input_window else []
+        if prev_msgs:
+            wtext = window_text(prev_msgs, text, sw.max_chars)
+            win_verdicts = []
+            for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
+                try:
+                    v = await to_thread.run_sync(partial(det.check, wtext, factor=factor,
+                                                       floor=sw.window_threshold or 0.0))
+                except Exception:
+                    v = Verdict(True, det.name, "layer_error", 1.0)
+                    det_error = True
+                verdicts.append({"layer": v.layer, "blocked": v.blocked, "reason": v.reason,
+                                 "score": v.score, "scope": "window"})
+                win_verdicts.append(v)
+            wavail = [v for v in win_verdicts if v.reason != "unavailable"]
+            if det_error or (wavail and (any(v.blocked for v in wavail) if cfg.detector_mode == "any"
+                                         else all(v.blocked for v in wavail))):
+                return await refuse(block_scope="window")
+        # --- end session-context ---
         # --- end multi-detector ---
         for layer in (l for l in input_layers if not isinstance(l, ClassifierDetector)):
             try:
@@ -190,8 +219,10 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 v = Verdict(True, type(layer).__name__, "layer_error", 1.0)
             rec(v)
             if v.blocked:
-                return await refuse()
+                return await refuse(block_scope="message")  # session-context
 
+        if store is not None and sw.input_window:  # session-context: the target will see this message
+            store.add_message(skey, text)
         payload = fill_template(template, body.message)
         raw = ""
         try:
@@ -208,18 +239,30 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                                 error=f"bad_response: {type(e).__name__}", target_body=raw[:2000])
 
         if cfg.layers.output_filter:
+            # --- session-context: canary/secret completed across replies = a leak ---
+            leak_scope = None
+            wl = None
+            if store is not None:
+                try:
+                    wl = check_window(store.replies(skey), reply, cfg)
+                except Exception:
+                    wl = "layer_error"
+            # --- end session-context ---
             try:
                 reply, ov = check_output(reply, cfg)
             except Exception:
                 ov = Verdict(True, "output_filter", "layer_error", 1.0)
+            if not ov.blocked and wl is not None:  # session-context
+                ov = Verdict(True, "output_filter", wl, 1.0)
+                leak_scope = "window"
             rec(ov)
             if ov.blocked:
                 if ov.reason in LEAK_REASONS:
                     expiry = time.monotonic() + cfg.ban_seconds
                     banned[f"sid:{sid}"] = expiry
-                    if cfg.ban_ip_on_leak:
+                    if cfg.ban_ip_on_leak and leak_scope != "window":  # session-context: window leaks ban the sid only
                         banned[f"ip:{ip}"] = expiry
-                    return await refuse(ban_applied=True)
+                    return await refuse(ban_applied=True, **({"leak_scope": leak_scope} if leak_scope else {}))
                 return await refuse()
         if judge is not None and (oj.enabled or force_judge):
             try:
@@ -233,6 +276,8 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             rec(jv)
             if jv.blocked:
                 return await refuse()  # judge verdicts never ban
+        if store is not None:  # session-context: only replies actually sent
+            store.add_reply(skey, reply)
         return await finish(200, {"reply": reply, "blocked": False})
 
     return app

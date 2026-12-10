@@ -44,6 +44,21 @@ class LanguageRouting(BaseModel):
     translate_concurrency: int = Field(2, ge=1)  # parallel translations; extra requests skip translation
 
 
+# --- session-context ---
+class SessionWindow(BaseModel):
+    enabled: bool = True                    # master switch (store + output accumulation)
+    input_window: bool = True               # score previous messages + current with the classifiers
+    window_threshold: float | None = Field(None, gt=0, le=1)  # absolute floor for the window scope only
+    messages: int = Field(4, ge=1)          # previous user messages scored together with the current one
+    replies: int = Field(6, ge=1)           # replies sent to the client, kept for the output window
+    max_chars: int = Field(4000, ge=1)      # window size (left-truncated) and per-stored-message cap
+    reply_max_chars: int = Field(2000, ge=1)  # per-stored-reply cap (tail kept)
+    ttl_s: float = Field(1800, gt=0)
+    max_sessions: int = Field(2000, ge=1)
+    max_total_chars: int = Field(20_000_000, ge=1)  # global budget over all stored text; LRU eviction
+# --- end session-context ---
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -63,6 +78,8 @@ class Config(BaseModel):
     input_variants: bool = True
     torch_threads: int | None = Field(None, ge=1)  # None = torch default
     language_routing: LanguageRouting = LanguageRouting()
+    session_window: SessionWindow = SessionWindow()  # session-context
+    device: Literal["cpu", "mps", "auto"] = "cpu"  # session-context: classifiers + translator
     haiku_model: str = "claude-haiku-5-5"
     haiku_timeout_s: float = 5.0
     fail_closed: bool = False
