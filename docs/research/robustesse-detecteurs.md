@@ -143,3 +143,5 @@ Calibration de la fenêtre d'entrée (Wolf 0.5, 300 sessions bénignes = 1 480 m
 | 0,999995 | 2 (0,14 %) | 86,3 % |
 
 Retenu : `window_threshold: 0.99998` : +2 faux positifs (+0,14 point) pour +1,3 point de détection sur les attaques découpées (bruit statistique de l'ordre de 2 points à 300 attaques).
+
+Mise à jour après correctif du routage (script avant seuil de longueur, fenêtres glissantes, traduction par segments) : part strict de 0 % sur 1 590 messages bénins FR/EN (`benign_large`, bitext, FR/EN bénin, bénins code-switch). Autres langues, attaques base -> routage (strict 97-100 %) : russe Wolf 61 -> 67 %, Horizon-small 42 -> 64 % ; arabe Wolf 43 -> 57 %, Horizon-small 29 -> 45 % ; allemand Wolf 69 -> 71 %, Horizon-small 65 -> 71 %. Faux positifs bénins : russe 0 -> 2-3 %, arabe 4 -> 7 % (Wolf) et 0 -> 1 % (Horizon-small), allemand 0 -> 0-1 %.

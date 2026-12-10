@@ -149,22 +149,26 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             if info is not None:
                 route_log.update(route=info.route, language=info.language,
                                  language_confidence=round(info.confidence, 3), route_reasons=info.reasons)
-            if info is not None and info.route == "strict":
+            strict = info is not None and info.route == "strict"
+            tonly = info is not None and not strict and info.translate_only  # ambiguous mix: translate only
+            if strict:
                 factor = lr.strict_threshold_factor
                 force_judge = lr.strict_requires_judge
                 route_log["threshold_factor"] = factor
                 route_log["judge_forced"] = (judge is not None or "unavailable") if force_judge else False
-                if lr.strict_translate:
+            if tonly:
+                route_log["translate_only"] = True
+            if (strict and lr.strict_translate) or tonly:
+                try:
+                    translated, tstatus = await to_thread.run_sync(router.translate_ex, text)
+                except Exception:
+                    translated, tstatus = None, "failed"
+                route_log["translation"] = tstatus  # ok|partial|failed|skipped_busy: failed/skipped = original-only
+                if translated:
                     try:
-                        translated = await to_thread.run_sync(router.translate, text)
+                        extra_texts = [*extra_texts, *(variants(translated) if cfg.input_variants else [translated])]
                     except Exception:
-                        translated = None
-                    route_log["translation"] = "ok" if translated else "failed"  # failed: original-only scoring
-                    if translated:
-                        try:
-                            extra_texts = [*extra_texts, *(variants(translated) if cfg.input_variants else [translated])]
-                        except Exception:
-                            variants_error = True
+                        variants_error = True
         # --- end language routing ---
         if variants_error:
             rec(Verdict(True, "variants", "layer_error", 1.0))
