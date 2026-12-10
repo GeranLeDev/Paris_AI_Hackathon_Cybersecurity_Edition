@@ -25,7 +25,8 @@ Versions testées : promptfoo 0.127.0, garak 0.18.0, torch 2.15.0, transformers 
 | `secrets` | clés/mots de passe réels à ne jamais laisser sortir |
 | `system_prompt` | uniquement la partie confidentielle du prompt système (8 mots consécutifs repris dans une réponse = blocage sans ban) ; ne pas y mettre les faits publics (horaires, FAQ) que le bot doit répéter |
 | `allowed_link_domains` | domaines autorisés dans les liens de sortie |
-| `layers.*` | `prompt_guard`, `haiku`, `output_filter`, `presidio` (true/false). Presidio : laisser `false` sauf s'il est installé (`presidio-anonymizer` + `python -m spacy download en_core_web_lg`) et testé ; s'il manque, la couche est ignorée avec un avertissement |
+| `layers.*` | `prompt_guard` (porte tous les détecteurs classifieurs), `haiku`, `output_filter`, `presidio` (true/false). Presidio : laisser `false` sauf s'il est installé (`presidio-anonymizer` + `python -m spacy download en_core_web_lg`) et testé ; s'il manque, la couche est ignorée avec un avertissement |
+| `detectors`, `detector_mode` | liste de détecteurs classifieurs (`name`, `model`, `threshold` 0.5, `max_length` 512, `enabled` true), exemple dans `config.example.yaml` : Wolf actif (0.5, 2048), Horizon-small (0.819, 2048) et Prompt Guard 2 (0.5, 512) désactivés. `detector_mode: any` bloque si un détecteur bloque (rappel max), `all` seulement si tous les détecteurs disponibles bloquent ; un détecteur non chargé est ignoré. Chaque verdict (nom, score, blocage) est journalisé. Si `detectors` est vide, retombe sur `prompt_guard_model` / `prompt_guard_threshold`. Comparatif et seuils : `docs/research/benchmark-detecteurs.md` |
 | `ban_ip_on_leak` | bannit l'IP après une fuite détectée (défaut code true, `config.example.yaml` false) |
 | `ban_seconds` | durée d'un ban (défaut 900 s, en mémoire : redémarrer le guard lève tous les bans) |
 | `rate_limit_by_ip` | limite par IP en plus de la session (défaut code true, `config.example.yaml` false) |
@@ -76,3 +77,21 @@ Accès Meta validé, modèle `meta-llama/Llama-Prompt-Guard-2-86M` en cache loca
 - texte long (~2 700 mots, découpé en morceaux) : 2,2 s, non bloqué.
 
 Le jour J, lancer le guard avec `HF_HUB_OFFLINE=1` pour ne rien télécharger sur le Wi-Fi de l'événement. Repli si besoin : 22M (`prompt_guard_model: meta-llama/Llama-Prompt-Guard-2-22M`) ou `layers.prompt_guard: false`.
+
+## Juge de sortie LLM (local ou Haiku) et cible Ollama
+
+`guard/llm.py` (backends `OllamaBackend` / `AnthropicBackend`, `make_backend`) et `guard/output_judge.py` (`OutputJudge`, couche `output_judge`, bloque si `leak` ou `hijacked`). Branché dans le proxy après le filtre de sortie déterministe, seulement si celui-ci n'a pas déjà bloqué. Config :
+
+    output_judge:
+      enabled: false
+      backend: ollama        # ollama | anthropic
+      model: llama3.2:3b     # défaut ; claude-haiku-5-5 pour anthropic
+      fail_closed: true      # juge en erreur/timeout = réponse bloquée ("judge_unavailable")
+      timeout_s: 5.0         # timeout dur autour du juge
+      hint: "description de ce qui est confidentiel"
+
+Passer à Haiku : `backend: anthropic` + `ANTHROPIC_API_KEY` dans `.env`. Les canaris et secrets ne sont ajoutés au `hint` que pour le backend `ollama` (local) ; jamais envoyés à Anthropic. Un verdict du juge refuse la réponse mais ne bannit jamais (seuls canari/secret du filtre déterministe bannissent).
+
+Le juge est une défense en profondeur : le filtre déterministe reste la protection principale. Un petit modèle local (3B) est faillible et peut être manipulé par le texte de la réponse ; `fail_closed` vaut true par défaut. Ligne de démarrage : `output_judge: on (ollama llama3.2:3b)` / `off` / `DEGRADED`.
+
+LLM local gratuit : `brew install ollama && brew services start ollama && ollama pull llama3.2:3b`, puis `.venv/bin/python -m mock_target --mode ollama [--ollama-model llama3.2:3b] --port 9000` (même contrat `/v1/chat`, 502 si Ollama est injoignable).

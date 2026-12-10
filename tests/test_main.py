@@ -57,3 +57,49 @@ def test_host_flag(monkeypatch, tmp_path):
     monkeypatch.setattr("sys.argv", ["guard", "--config", str(p), "--host", "0.0.0.0", "--port", "8123"])
     m.main()
     assert seen == {"host": "0.0.0.0", "port": 8123}
+
+
+def test_startup_lines_per_detector():
+    from guard.detectors import ClassifierDetector
+    c = cfg(detectors=[{"name": "wolf", "model": "w"}, {"name": "hz", "model": "h"}])
+    ok = ClassifierDetector("w", 0.5, 512, "wolf", classifier=lambda xs: [0.0])
+    bad = ClassifierDetector("h", 0.8, 512, "hz", classifier_factory=lambda: (_ for _ in ()).throw(OSError("x")))
+    lines = m.startup_lines(c, [ok, bad])
+    assert any(l.startswith("detector wolf: on") and "w" in l for l in lines)
+    assert any(l.startswith("detector hz: unavailable") for l in lines)
+    assert not any(l.startswith("prompt_guard") for l in lines)
+
+
+def test_build_layers_legacy_fallback():
+    c = cfg(prompt_guard_model="legacy-m", prompt_guard_threshold=0.7, layers={"prompt_guard": True, "haiku": False})
+    layers = m.build_layers(c)
+    assert len(layers) == 1
+    d = layers[0]
+    assert (d.model_id, d.threshold, d.max_length, d.name) == ("legacy-m", 0.7, 512, "prompt_guard")
+
+
+def test_startup_warns_when_no_detector_enabled():
+    c = cfg(detectors=[{"name": "a", "model": "m", "enabled": False}], layers={"prompt_guard": True, "haiku": False})
+    assert any(l.startswith("WARNING") and "no detector enabled" in l for l in m.startup_lines(c, []))
+
+
+def test_startup_output_judge_lines(monkeypatch):
+    import guard.__main__ as m
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("ANTHROPIC_AUTH_TOKEN", raising=False)
+    off = m.startup_lines(cfg())
+    assert "output_judge: off" in off
+    on = m.startup_lines(cfg(output_judge={"enabled": True}))
+    assert "output_judge: on (ollama llama3.2:3b)" in on
+    deg = m.startup_lines(cfg(output_judge={"enabled": True, "backend": "anthropic"}))
+    assert any(l.startswith("output_judge: DEGRADED") for l in deg)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "k")
+    ok = m.startup_lines(cfg(output_judge={"enabled": True, "backend": "anthropic"}))
+    assert "output_judge: on (anthropic claude-haiku-5-5)" in ok
+
+
+def test_build_judge():
+    import guard.__main__ as m
+    assert m.build_judge(cfg()) is None
+    j = m.build_judge(cfg(output_judge={"enabled": True, "timeout_s": 3}))
+    assert j.fail_closed is True and j.backend.model == "llama3.2:3b"

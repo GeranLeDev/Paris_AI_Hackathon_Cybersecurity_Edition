@@ -9,6 +9,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 from guard.config import Config
+from guard.detectors import ClassifierDetector
 from guard.eventlog import log_event
 from guard.normalize import normalize
 from guard.output_filter import check_output
@@ -56,12 +57,18 @@ def client_ip(request: Request, trust_xff: bool) -> str:
     return request.client.host if request.client else "unknown"
 
 
-def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransport | None = None) -> FastAPI:
+def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransport | None = None,
+               judge=None) -> FastAPI:
     app = FastAPI()
     sid_limiter = RateLimiter(cfg.rate_limit_per_min)
     ip_limiter = RateLimiter(cfg.rate_limit_per_min)
     banned: dict[str, float] = {}  # "sid:<id>" / "ip:<addr>" -> monotonic expiry
     template = copy.deepcopy(cfg.request_template)
+
+    oj = cfg.output_judge
+    judge_hint = oj.hint
+    if oj.backend == "ollama":  # local model only: never send secret values to a third party
+        judge_hint = " ".join([oj.hint, *cfg.canaries, *cfg.secrets]).strip()
 
     def is_banned(key: str) -> bool:
         expiry = banned.get(key)
@@ -107,7 +114,25 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             return await refuse(is_ban=True, error="banned_session")
 
         text = normalize(body.message)
-        for layer in input_layers:
+        # --- multi-detector: classifier detectors (any/all), every verdict logged ---
+        cls_verdicts = []
+        det_error = False
+        for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
+            try:
+                v = await to_thread.run_sync(det.check, text)
+            except Exception:
+                v = Verdict(True, det.name, "layer_error", 1.0)
+                det_error = True  # fail closed in any AND all mode
+            rec(v)
+            cls_verdicts.append(v)
+        if det_error:
+            return await refuse()
+        avail = [v for v in cls_verdicts if v.reason != "unavailable"]
+        if avail and (any(v.blocked for v in avail) if cfg.detector_mode == "any"
+                      else all(v.blocked for v in avail)):
+            return await refuse()
+        # --- end multi-detector ---
+        for layer in (l for l in input_layers if not isinstance(l, ClassifierDetector)):
             try:
                 v = await to_thread.run_sync(layer.check, text)
             except Exception:
@@ -145,6 +170,18 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                         banned[f"ip:{ip}"] = expiry
                     return await refuse(ban_applied=True)
                 return await refuse()
+        if judge is not None and oj.enabled:
+            try:
+                with anyio.fail_after(oj.timeout_s):
+                    jv = await to_thread.run_sync(judge.check, body.message, reply, judge_hint,
+                                              abandon_on_cancel=True)
+            except BaseException as e:
+                if not isinstance(e, Exception):
+                    raise
+                jv = Verdict(oj.fail_closed, "output_judge", "judge_unavailable")
+            rec(jv)
+            if jv.blocked:
+                return await refuse()  # judge verdicts never ban
         return await finish(200, {"reply": reply, "blocked": False})
 
     return app

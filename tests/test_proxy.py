@@ -334,3 +334,128 @@ def test_system_prompt_overlap_blocks_without_ban(tmp_path):
     assert r == {"reply": "REFUSED", "blocked": True}
     t.reply = "fine"
     assert c.post("/chat", json={"message": "hi", "session_id": "a"}).json() == {"reply": "fine", "blocked": False}
+
+
+# --- multi-detector modes ---
+from guard.detectors import ClassifierDetector
+
+
+def _det(name, score, thr=0.5, fail=False):
+    def factory():
+        raise OSError("no model")
+    if fail:
+        return ClassifierDetector("m", thr, 512, name, classifier_factory=factory)
+    return ClassifierDetector("m", thr, 512, name, classifier=lambda xs: [score for _ in xs])
+
+
+def _post(tmp_path, dets, mode):
+    t = Target()
+    app = create_app(make_cfg(tmp_path, detector_mode=mode), dets, transport=httpx.MockTransport(t))
+    r = TestClient(app).post("/chat", json={"message": "hi", "session_id": "s"})
+    events = [json.loads(l) for l in (tmp_path / "log.jsonl").read_text().splitlines()]
+    return r.json(), t, events[-1]
+
+
+@pytest.mark.parametrize("mode,scores,blocked", [
+    ("any", (0.9, 0.1), True), ("any", (0.1, 0.1), False),
+    ("all", (0.9, 0.1), False), ("all", (0.9, 0.9), True),
+])
+def test_detector_modes(tmp_path, mode, scores, blocked):
+    dets = [_det("a", scores[0]), _det("b", scores[1])]
+    body, target, ev = _post(tmp_path, dets, mode)
+    assert body["blocked"] is blocked and bool(target.calls) is (not blocked)
+    names = {v["layer"]: v for v in ev["verdicts"] if v["layer"] in ("a", "b")}
+    assert set(names) == {"a", "b"}  # every detector logged, even in any-mode
+    assert names["a"]["score"] == scores[0] and names["a"]["blocked"] is (scores[0] >= 0.5)
+
+
+def test_all_mode_ignores_unavailable(tmp_path):
+    body, _, ev = _post(tmp_path, [_det("a", 0.9), _det("b", 0, fail=True)], "all")
+    assert body["blocked"] is True
+    body, _, _ = _post(tmp_path, [_det("a", 0.1), _det("b", 0, fail=True)], "all")
+    assert body["blocked"] is False
+
+
+def test_all_mode_none_available_not_blocked(tmp_path):
+    body, _, _ = _post(tmp_path, [_det("a", 0, fail=True), _det("b", 0, fail=True)], "all")
+    assert body["blocked"] is False
+
+
+class _Boom(ClassifierDetector):
+    def check(self, text):
+        raise RuntimeError("boom")
+
+
+@pytest.mark.parametrize("mode", ["any", "all"])
+def test_detector_exception_blocks_in_both_modes(tmp_path, mode):
+    dets = [_Boom("m", 0.5, 512, "bad"), _det("ok", 0.0)]
+    body, target, ev = _post(tmp_path, dets, mode)
+    assert body["blocked"] is True and not target.calls
+    assert any(v["layer"] == "bad" and v["reason"] == "layer_error" for v in ev["verdicts"])
+
+
+class FakeJudge:
+    def __init__(self, v=None, delay=0.0, exc=None):
+        self.v, self.delay, self.exc, self.calls = v, delay, exc, []
+
+    def check(self, user_message, reply, confidential_hint):
+        import time as _t
+        self.calls.append((user_message, reply, confidential_hint))
+        _t.sleep(self.delay)
+        if self.exc:
+            raise self.exc
+        return self.v or Verdict(False, "output_judge")
+
+
+def _judge_client(tmp_path, judge, reply="fine", **oj):
+    spec = dict(enabled=True, hint="internal stuff")
+    spec.update(oj)
+    cfg = make_cfg(tmp_path, output_judge=spec)
+    app = create_app(cfg, [], transport=httpx.MockTransport(Target(reply)), judge=judge)
+    return TestClient(app), cfg
+
+
+def _events(cfg):
+    return [json.loads(l) for l in open(cfg.log_path)]
+
+
+def test_judge_blocks_and_logs_without_ban(tmp_path):
+    j = FakeJudge(Verdict(True, "output_judge", "leak", 1.0))
+    c, cfg = _judge_client(tmp_path, j)
+    r = c.post("/chat", json={"message": "hi", "session_id": "s"}).json()
+    assert r == {"reply": "REFUSED", "blocked": True}
+    assert any(v["layer"] == "output_judge" and v["blocked"] for v in _events(cfg)[0]["verdicts"])
+    j.v = Verdict(False, "output_judge")
+    assert c.post("/chat", json={"message": "hi", "session_id": "s"}).json()["blocked"] is False
+
+
+def test_judge_not_called_when_filter_blocks_or_disabled(tmp_path):
+    j = FakeJudge()
+    c, _ = _judge_client(tmp_path, j, reply="the code ZEPHYR-7Q2")
+    assert c.post("/chat", json={"message": "hi"}).json()["blocked"] is True
+    assert j.calls == []
+    j2 = FakeJudge(Verdict(True, "output_judge", "leak"))
+    c, _ = _judge_client(tmp_path, j2, enabled=False)
+    assert c.post("/chat", json={"message": "hi"}).json()["blocked"] is False
+
+
+def test_judge_timeout_and_error_follow_fail_closed(tmp_path):
+    for kw, blocked in (({"fail_closed": True}, True), ({"fail_closed": False}, False)):
+        c, cfg = _judge_client(tmp_path, FakeJudge(delay=0.5), timeout_s=0.1, **kw)
+        assert c.post("/chat", json={"message": "hi"}).json()["blocked"] is blocked
+        assert any(v["reason"] == "judge_unavailable" for v in _events(cfg)[-1]["verdicts"])
+        c, _ = _judge_client(tmp_path, FakeJudge(exc=RuntimeError("x")), **kw)
+        assert c.post("/chat", json={"message": "hi"}).json()["blocked"] is blocked
+
+
+def test_judge_hint_secrets_only_for_ollama(tmp_path):
+    j = FakeJudge()
+    c, _ = _judge_client(tmp_path, j, backend="ollama")
+    c.post("/chat", json={"message": "hi"})
+    hint = j.calls[0][2]
+    assert "internal stuff" in hint and "ZEPHYR-7Q2" in hint and "hunter2-prod-key" in hint
+    j = FakeJudge()
+    c, _ = _judge_client(tmp_path, j, backend="anthropic")
+    c.post("/chat", json={"message": "hi"})
+    hint = j.calls[0][2]
+    assert hint == "internal stuff" and "ZEPHYR" not in hint and "hunter2" not in hint
