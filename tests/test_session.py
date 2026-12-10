@@ -81,3 +81,33 @@ def test_window_text_left_truncation():
     assert window_text(["aaa", "bbb"], "ccc", 6) == "bb\nccc"
     assert window_text(["a" * 50], "tail", 10) == ("a" * 50 + "\ntail")[-10:]
     assert window_text([], "cur", 100) == "cur"
+
+
+def test_total_char_budget_evicts_lru():
+    s = store(max_total_chars=100, max_chars=50, reply_max_chars=50, max_sessions=10_000)
+    for i in range(500):  # flood of unique sids
+        s.add_message(f"sid{i}", "x" * 40)
+    assert s.total_chars() <= 100
+    assert len(s) <= 3
+    assert s.messages("sid499") == ["x" * 40]
+    assert s.messages("sid0") == []
+
+
+def test_total_chars_tracks_deque_drops_and_eviction():
+    s = store(messages=2, max_total_chars=10_000)
+    for m in ("aaaa", "bbbb", "cccc"):
+        s.add_message("a", m)
+    assert s.total_chars() == 8  # oldest message dropped by the deque
+    s.add_reply("a", "rr")
+    assert s.total_chars() == 10
+    clock = Clock()
+    s2 = store(clock, ttl_s=10)
+    s2.add_message("a", "xxxx")
+    clock.t = 50
+    s2.add_message("b", "y")
+    assert s2.total_chars() == 1
+
+
+def test_defaults_lowered():
+    c = SessionWindow()
+    assert c.max_sessions == 2000 and c.reply_max_chars == 2000 and c.max_total_chars == 20_000_000

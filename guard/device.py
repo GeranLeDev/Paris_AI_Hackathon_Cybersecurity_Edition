@@ -1,5 +1,6 @@
 """Compute device selection (session-context): cpu | mps | auto, with a safe fall back to cpu."""
 import logging
+import threading
 
 from guard.language import MarianTranslator
 
@@ -18,16 +19,24 @@ def resolve_device(device: str, torch_mod=None) -> str:
         return "cpu"
 
 
+_FALLBACK_LOCK = threading.Lock()
+
+
 def run_with_fallback(state: dict, fn, to_cpu):
-    """Run fn(); if it fails while state['dev'] is not cpu, call to_cpu() once and retry."""
+    """Run fn(); if it fails while on a non-cpu device, fall back to cpu once and retry.
+
+    Thread-safe: concurrent in-flight failures all retry on cpu (only the first moves the model)."""
+    started_on = state.get("dev", "cpu")
     try:
         return fn()
     except Exception as e:
-        if state.get("dev", "cpu") == "cpu":
+        if started_on == "cpu":
             raise
-        log.warning("inference failed on %s (%s), falling back to cpu", state["dev"], e)
-        to_cpu()
-        state["dev"] = "cpu"
+        with _FALLBACK_LOCK:
+            if state.get("dev", "cpu") != "cpu":
+                log.warning("inference failed on %s (%s), falling back to cpu", state["dev"], e)
+                to_cpu()
+                state["dev"] = "cpu"
         return fn()
 
 

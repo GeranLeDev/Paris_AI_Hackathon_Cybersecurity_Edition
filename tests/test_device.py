@@ -110,3 +110,29 @@ def test_translator_device_fallback():
     tr = dev.DeviceTranslator("mps", loader=loader)
     assert tr.translate("abc") == "ABC"
     assert tr.device_used() == "mps"
+
+
+def test_run_with_fallback_concurrent_failures_all_retry_on_cpu():
+    import threading
+    import time
+    state = {"dev": "mps"}
+    barrier = threading.Barrier(4)
+    results, moves = [], []
+
+    def run():
+        if state["dev"] == "mps":
+            barrier.wait(timeout=5)  # every thread is in flight on mps when they all fail
+            raise RuntimeError("mps boom")
+        return "ok"
+
+    def worker():
+        try:
+            results.append(dev.run_with_fallback(state, run, lambda: moves.append(1)))
+        except Exception as e:  # pragma: no cover
+            results.append(e)
+
+    ts = [threading.Thread(target=worker) for _ in range(4)]
+    [t.start() for t in ts]
+    [t.join() for t in ts]
+    assert results == ["ok"] * 4
+    assert len(moves) == 1 and state["dev"] == "cpu"

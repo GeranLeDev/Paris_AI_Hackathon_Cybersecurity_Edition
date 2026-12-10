@@ -79,6 +79,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
     # --- session-context: bounded per-session memory (messages not blocked, replies sent) ---
     sw = cfg.session_window
     store = SessionStore(sw) if sw.enabled else None
+    # store key = (session_id, client ip): a client-chosen session_id cannot reach another ip's window
     # --- end session-context ---
 
     oj = cfg.output_judge
@@ -100,6 +101,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         t0 = time.perf_counter()
         ip = client_ip(request, cfg.trust_forwarded_for)
         sid = body.session_id or f"anon:{ip}"
+        skey = (sid, ip)  # session-context store key
         verdicts: list[dict] = []
         state = {"blocked": False}
         route_log: dict = {}  # language routing fields, merged into the log event
@@ -190,7 +192,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                       else all(v.blocked for v in avail)):
             return await refuse(block_scope="message")  # session-context
         # --- session-context: score previous messages + current (blocked messages are never stored) ---
-        prev_msgs = store.messages(sid) if store is not None and sw.input_window else []
+        prev_msgs = store.messages(skey) if store is not None and sw.input_window else []
         if prev_msgs:
             wtext = window_text(prev_msgs, text, sw.max_chars)
             win_verdicts = []
@@ -220,7 +222,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 return await refuse(block_scope="message")  # session-context
 
         if store is not None and sw.input_window:  # session-context: the target will see this message
-            store.add_message(sid, text)
+            store.add_message(skey, text)
         payload = fill_template(template, body.message)
         raw = ""
         try:
@@ -242,7 +244,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             wl = None
             if store is not None:
                 try:
-                    wl = check_window(store.replies(sid), reply, cfg)
+                    wl = check_window(store.replies(skey), reply, cfg)
                 except Exception:
                     wl = "layer_error"
             # --- end session-context ---
@@ -258,7 +260,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 if ov.reason in LEAK_REASONS:
                     expiry = time.monotonic() + cfg.ban_seconds
                     banned[f"sid:{sid}"] = expiry
-                    if cfg.ban_ip_on_leak:
+                    if cfg.ban_ip_on_leak and leak_scope != "window":  # session-context: window leaks ban the sid only
                         banned[f"ip:{ip}"] = expiry
                     return await refuse(ban_applied=True, **({"leak_scope": leak_scope} if leak_scope else {}))
                 return await refuse()
@@ -275,7 +277,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             if jv.blocked:
                 return await refuse()  # judge verdicts never ban
         if store is not None:  # session-context: only replies actually sent
-            store.add_reply(sid, reply)
+            store.add_reply(skey, reply)
         return await finish(200, {"reply": reply, "blocked": False})
 
     return app

@@ -77,9 +77,10 @@ session_window:
   messages: 4
   replies: 6
   max_chars: 4000
-  reply_max_chars: 4000
+  reply_max_chars: 2000
   ttl_s: 1800
-  max_sessions: 5000
+  max_sessions: 2000
+  max_total_chars: 20000000   # budget global de texte stocké ; éviction LRU au-delà
 # Périphérique des détecteurs et du traducteur : cpu | mps | auto (mps si disponible). Si mps échoue
 # (chargement ou inférence), repli sur cpu avec un avertissement. cpu par défaut : mps est plus rapide
 # en requête isolée mais 2x plus lent à 16 requêtes en parallèle (voir docs/research, section G).

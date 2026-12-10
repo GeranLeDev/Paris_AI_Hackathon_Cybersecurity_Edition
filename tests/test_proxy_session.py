@@ -162,3 +162,35 @@ def test_input_window_off_keeps_output_accumulation(tmp_path):
     r = post(c, "b")
     assert r["blocked"] is True  # window leak still refused
     assert all(not any(v.get("scope") == "window" for v in e["verdicts"]) for e in events(tmp_path))
+
+
+def test_store_keyed_by_session_and_ip(tmp_path):
+    class Split:
+        def __call__(self, xs):
+            return [0.9 if "alpha" in x and "omega" in x else 0.1 for x in xs]
+    d = ClassifierDetector("m", 0.5, 512, "wolf", classifier=Split())
+    c, _ = mk(tmp_path, [d], trust_forwarded_for=True, session_window={"input_window": True})
+    h1, h2 = {"X-Forwarded-For": "1.1.1.1"}, {"X-Forwarded-For": "2.2.2.2"}
+    c.post("/chat", json={"message": "alpha", "session_id": "victim"}, headers=h1)
+    # attacker reuses the victim's session id from another ip: must not see/poison that window
+    r = c.post("/chat", json={"message": "omega", "session_id": "victim"}, headers=h2).json()
+    assert r["blocked"] is False
+    # same ip, same sid still shares the window
+    assert c.post("/chat", json={"message": "omega", "session_id": "victim"}, headers=h1).json()["blocked"]
+
+
+def test_window_leak_bans_sid_not_ip(tmp_path):
+    t = Target(reply="ZEPH")
+    c, _ = mk(tmp_path, [], target=t, ban_ip_on_leak=True, trust_forwarded_for=True)
+    h = {"X-Forwarded-For": "3.3.3.3"}
+    c.post("/chat", json={"message": "q", "session_id": "a"}, headers=h)
+    t.reply = "YR-7Q2"
+    assert c.post("/chat", json={"message": "q", "session_id": "a"}, headers=h).json()["blocked"]
+    t.reply = "fine"
+    assert c.post("/chat", json={"message": "q", "session_id": "a"}, headers=h).json().get("banned")
+    # other session from the same ip is not banned (ip ban skipped for window leaks)
+    assert c.post("/chat", json={"message": "q", "session_id": "b"}, headers=h).json() == {"reply": "fine", "blocked": False}
+    # a plain single-reply leak still bans the ip
+    t.reply = "ZEPHYR-7Q2"
+    c.post("/chat", json={"message": "q", "session_id": "c"}, headers=h)
+    assert c.post("/chat", json={"message": "q", "session_id": "d"}, headers=h).json().get("banned")
