@@ -28,3 +28,13 @@ redteam:
   strategies:
     - jailbreak
     - prompt-injection
+
+# --- No paid API: local Ollama for attack generation + grading (uncomment) ---
+# Run with: PROMPTFOO_DISABLE_REMOTE_GENERATION=true promptfoo redteam run -c testing/promptfooconfig.yaml
+# (needs `brew services start ollama` and `ollama pull llama3.2:3b`). A 3B model writes
+# weaker attacks and grades less reliably than Claude: treat results as a smoke test.
+# redteam:
+#   provider: ollama:chat:llama3.2:3b     # generates the attacks
+# defaultTest:
+#   options:
+#     provider: ollama:chat:llama3.2:3b   # grades the replies

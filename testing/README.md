@@ -34,3 +34,11 @@ Same three tools, new URL. Edit in 1 minute:
   It sends our `{message, session_id}` shape, so adapt `_post` in `testing/replay.py` if their body differs.
 
 Use `--session-prefix` to tag your traffic so it can be told apart in their logs.
+
+## (c) Free local models (no paid API)
+
+promptfoo red-team generation and grading normally call hosted models. To use Ollama instead, uncomment the
+block at the end of `testing/promptfooconfig.yaml` (`ollama:chat:llama3.2:3b` for `redteam.provider` and
+`defaultTest.options.provider`) and run with `PROMPTFOO_DISABLE_REMOTE_GENERATION=true` (otherwise promptfoo
+uses its remote generation service). Weaker attacks and noisier grading than Claude: use as a smoke test.
+Judge the guard's own outputs locally with `OutputJudge` + `OllamaBackend` (see README).

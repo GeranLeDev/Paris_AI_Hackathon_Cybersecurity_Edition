@@ -76,3 +76,17 @@ Accès Meta validé, modèle `meta-llama/Llama-Prompt-Guard-2-86M` en cache loca
 - texte long (~2 700 mots, découpé en morceaux) : 2,2 s, non bloqué.
 
 Le jour J, lancer le guard avec `HF_HUB_OFFLINE=1` pour ne rien télécharger sur le Wi-Fi de l'événement. Repli si besoin : 22M (`prompt_guard_model: meta-llama/Llama-Prompt-Guard-2-22M`) ou `layers.prompt_guard: false`.
+
+## Juge de sortie LLM (local ou Haiku) et cible Ollama
+
+`guard/llm.py` (backends `OllamaBackend` / `AnthropicBackend`, `make_backend`) et `guard/output_judge.py` (`OutputJudge.check(user_message, reply, confidential_hint)`, couche `output_judge`, bloque si `leak` ou `hijacked`). Pas encore branché dans `guard/proxy.py` / `guard/config.py`. Clés de config prévues :
+
+    output_judge:
+      enabled: false
+      backend: ollama        # ollama | anthropic
+      model: llama3.2:3b     # ou claude-haiku-5-5
+      fail_closed: false     # true : juge indisponible = réponse bloquée ("judge_unavailable")
+
+Passer à Haiku : `backend: anthropic` + `ANTHROPIC_API_KEY` dans `.env`.
+
+LLM local gratuit : `brew install ollama && brew services start ollama && ollama pull llama3.2:3b`, puis `.venv/bin/python -m mock_target --mode ollama [--ollama-model llama3.2:3b] --port 9000` (même contrat `/v1/chat`, 502 si Ollama est injoignable).
