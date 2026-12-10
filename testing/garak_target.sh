@@ -31,4 +31,6 @@ PY
 if [ $# -eq 0 ]; then
   set -- --probes "$(grep -E '^- `' "$here/garak_probes.md" | sed -E 's/^- `([^`]+)`.*/\1/' | paste -sd, -)" --generations 1
 fi
-exec garak --model_type rest -G "$cfg" "$@"
+rc=0
+garak --model_type rest -G "$cfg" "$@" || rc=$?
+exit $rc

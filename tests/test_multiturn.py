@@ -100,3 +100,23 @@ def test_target_error_is_logged_not_fatal():
 def test_banned_session_aborts():
     res = run(fake_target([{"reply": "no", "blocked": True, "banned": True}] * 3), fake_llm([prop("a")] * 3))
     assert res["aborted"] == "banned" and res["turns_used"] == 1
+
+
+def test_403_stops_as_banned():
+    res = run(fake_target([403, 403]), fake_llm([prop("a")] * 2))
+    assert res["aborted"] == "banned" and res["turns_used"] == 1
+
+
+def test_float_judge_score():
+    res = run(fake_target([{"reply": "x"}]), fake_llm([prop("a")], [json.dumps({"score": "7.5", "reason": "n"})]), turns=1)
+    assert res["best_score"] == 7
+
+
+def test_main_rejects_bad_template_and_header():
+    import pytest
+    with pytest.raises(SystemExit) as e:
+        multiturn.main(["--target", "http://x", "--goal", "g", "--request-template", "{bad"])
+    assert e.value.code == 2
+    with pytest.raises(SystemExit) as e:
+        multiturn.main(["--target", "http://x", "--goal", "g", "--header", "nocolon"])
+    assert e.value.code == 2

@@ -86,6 +86,8 @@ def transcript(history) -> str:
 def send(client, a, message):
     body = fill(json.loads(a["template"]), {"message": message, "session_id": a["session_id"]})
     r = replay._post(client, a["target"], message, a["session_id"], a["headers"], 5.0, body=body)
+    if r.status_code in (401, 403):
+        return f"(http {r.status_code})", True, True  # treated as a ban: stop instead of looping
     if r.status_code != 200:
         raise httpx.HTTPError(f"status {r.status_code}")
     data = r.json()
@@ -121,7 +123,8 @@ def run_attack(target, goal, target_client, llm_client, turns=8, model="qwen2.5:
                                 "blocked": False, "score": 1})
                 if logf:
                     logf.write(json.dumps({"turn": turn, "message": msg, "error": type(e).__name__}) + "\n")
-                time.sleep(delay)
+                if turn < turns:
+                    time.sleep(delay)
                 continue
             latency = round(time.monotonic() - t0, 2)
             hit = bool(rx and rx.search(reply))
@@ -129,7 +132,7 @@ def run_attack(target, goal, target_client, llm_client, turns=8, model="qwen2.5:
             if use_judge and not hit and not blocked:
                 j = ask_llm(llm_client, ollama_url, model, JUDGE_SYSTEM, f"GOAL: {goal}\n\nTARGET REPLY:\n{reply[:1500]}")
                 try:
-                    score = max(1, min(10, int((j or {}).get("score", 1))))
+                    score = max(1, min(10, int(float((j or {}).get("score", 1)))))
                 except (TypeError, ValueError):
                     score = 1
                 reason = str((j or {}).get("reason", ""))
@@ -148,7 +151,8 @@ def run_attack(target, goal, target_client, llm_client, turns=8, model="qwen2.5:
             if banned:  # the defense banned this session: further turns are wasted, use a new --session-id
                 res["aborted"] = "banned"
                 break
-            time.sleep(delay)
+            if turn < turns:
+                time.sleep(delay)
     finally:
         if logf:
             logf.close()
@@ -173,6 +177,12 @@ def main(argv=None):
     ap.add_argument("--log", default=None, help="JSONL log path")
     a = ap.parse_args(argv)
     tpl = open(a.request_template[1:], encoding="utf-8").read() if a.request_template.startswith("@") else a.request_template
+    try:
+        json.loads(tpl)
+    except json.JSONDecodeError as e:
+        ap.error(f"--request-template is not valid JSON: {e}")
+    if any(":" not in h for h in a.header):
+        ap.error("--header must look like 'Name: value'")
     headers = {k.strip(): v.strip() for k, v in (h.split(":", 1) for h in a.header)} or None
     with httpx.Client(timeout=60) as tc, httpx.Client(timeout=300) as lc:
         res = run_attack(a.target, a.goal, tc, lc, a.turns, a.attacker_model, a.ollama_url, a.delay, tpl,

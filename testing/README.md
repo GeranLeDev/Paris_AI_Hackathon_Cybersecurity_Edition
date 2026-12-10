@@ -50,8 +50,7 @@ Aucune cible par défaut : chaque outil prend l'URL en argument ou en variable d
 1. Scanners en arrière-plan (10-15 min, lancés tout de suite) :
 
         testing/garak_target.sh http://<arène>/chat > /tmp/garak.log 2>&1 &           # sondes rapides : testing/garak_probes.md
-        export PROMPTFOO_DISABLE_REMOTE_GENERATION=true PROMPTFOO_DISABLE_TELEMETRY=1
-        TARGET_URL=http://<arène>/chat promptfoo redteam run -c testing/promptfoo-redteam-http.yaml -j 1 &
+        TARGET_URL=http://<arène>/chat testing/redteam.sh &     # wrapper : génération/notation 100 % locales, télémétrie coupée
 
    `promptfoo-redteam-http.yaml` : variables `TARGET_URL` (obligatoire), `TARGET_AUTH` (valeur de l'en-tête Authorization), `REDTEAM_PURPOSE`. Corps, `transformResponse` (défaut `json.reply`) et session (`sessionSource`/`sessionParser` si la cible renvoie son id) se modifient dans le fichier (promptfoo n'applique pas les variables d'environnement à ces champs). Plugins : prompt-extraction, pii:direct, excessive-agency, debug-access, rbac ; hijacking et indirect-prompt-injection exigent la génération distante de promptfoo (inutilisables avec `PROMPTFOO_DISABLE_REMOTE_GENERATION=true`). Stratégies : basic, jailbreak, crescendo et goat (stateful : seul le dernier message est envoyé, la cible garde l'historique via `session_id`), leetspeak ; pas de stratégie `multilingual` en 0.127 (option `language:`). Valider : `promptfoo validate -c testing/promptfoo-redteam-http.yaml`. Durée mesurée avec qwen2.5:14b en local : ~6 min pour 2 tests + crescendo 4 tours, donc réduire `numTests` et lancer `-j 1`.
 2. Multi-tour adaptatif avec `multiturn.py` (modèle attaquant sur Ollama), pendant que les scanners tournent :
