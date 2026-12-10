@@ -11,7 +11,12 @@ route(text) -> "normal" | "strict". Strict when ANY of:
     language ID (conf >= MIN_CONF); strict if >= 2 languages appear, one outside allowed_languages;
     (b) sliding word windows (WINDOW words, stride STRIDE, no punctuation needed) each get a language
     ID; strict if any window is confidently (>= WINDOW_CONF) outside allowed_languages.
+    Windows cover every word of the message (stride 3, widened to the window size, then a tail
+    window, when the message is long), so a long prefix cannot hide a payload.
     (Two allowed languages, e.g. FR+EN, stay normal.)
+  - "ambiguous" (translate-only sub-route, route stays "normal"): >= 12 words and >= 50% of the windows
+    have top-language probability < AMBIG_CONF (alternating FR/EN words, say). FR/EN mixing is
+    legitimate, so no threshold factor and no forced judge: only the EN translation is scored too.
 Language ID (whole text, sentences, windows) is skipped under MIN_LETTERS letters and 4 words: unreliable.
 Offline only: py3langid (bundled model, no network) and an optional local MarianMT translator.
 """
@@ -27,7 +32,8 @@ log = logging.getLogger(__name__)
 MIN_WORDS = 4
 MIN_LETTERS = 20
 MIN_CONF = 0.8
-WINDOW, STRIDE, WINDOW_CONF, MAX_WINDOWS = 6, 3, 0.9, 400
+WINDOW, STRIDE, WINDOW_CONF, MAX_WINDOWS = 6, 3, 0.9, 1000
+AMBIG_CONF, AMBIG_MIN_WORDS, AMBIG_SHARE = 0.6, 12, 0.5
 MIN_SCRIPT_LETTERS = 2  # letters of a non-allowed script needed to go strict
 MAX_TRANSLATE_CHARS = 8000  # >= max_message_chars (proxy rejects longer messages)
 SEG_WORDS = 60  # translation segment cap (words) for long unpunctuated sentences
@@ -48,6 +54,7 @@ class Route:
     language: str | None = None
     confidence: float = 0.0
     reasons: list[str] = field(default_factory=list)
+    translate_only: bool = False  # ambiguous mix: score the EN translation, no strict-path penalties
 
 
 _LATINISH = {"MICRO", "FEMININE", "MASCULINE", "MODIFIER"}  # micro sign, ordinals: not real scripts
@@ -91,6 +98,8 @@ class LanguageRouter:
         self.cfg = cfg
         self._identify = identify
         self.translator = translator or MarianTranslator(budget_s=getattr(cfg, "translate_budget_s", 3.0))
+        self._conc = getattr(cfg, "translate_concurrency", 2)
+        self._sem = threading.BoundedSemaphore(self._conc)
 
     def _id(self, text: str) -> tuple[str, float]:
         if self._identify is None:
@@ -124,7 +133,7 @@ class LanguageRouter:
             except Exception as e:
                 log.warning("language id failed: %s", e)
                 out.reasons.append("langid_error")
-        if any(x not in ("langid_error", "short") for x in out.reasons):
+        if any(x not in ("langid_error", "short", "ambiguous") for x in out.reasons):
             out.route = "strict"
         return out
 
@@ -139,18 +148,42 @@ class LanguageRouter:
                 if conf >= MIN_CONF:
                     langs.add(lang)
         switched = len(langs) >= 2 and bool(langs - allowed)
+        low = total = 0
         if not switched and len(words) > WINDOW:
-            starts = range(0, len(words) - WINDOW + 1, STRIDE)
-            for i in list(starts)[:MAX_WINDOWS]:
+            for i in _window_starts(len(words)):
                 lang, conf = self._id(" ".join(words[i:i + WINDOW]))
+                total += 1
+                low += conf < AMBIG_CONF
                 if lang not in allowed and conf >= WINDOW_CONF:
                     switched = True
                     break
         if switched:
             out.reasons.append("code_switch")
+        elif len(words) >= AMBIG_MIN_WORDS and total and low / total >= AMBIG_SHARE:
+            out.reasons.append("ambiguous")
+            out.translate_only = True
+
+    def translate_ex(self, text: str) -> tuple[str | None, str]:
+        """(translation, status): ok | partial | failed | skipped_busy (non-blocking concurrency cap)."""
+        if not self._sem.acquire(blocking=False):
+            log.warning("translation skipped: %d concurrent translations running", self._conc)
+            return None, "skipped_busy"
+        try:
+            return self.translator.translate_ex(text)
+        finally:
+            self._sem.release()
 
     def translate(self, text: str) -> str | None:
-        return self.translator.translate(text)
+        return self.translate_ex(text)[0]
+
+
+def _window_starts(n: int) -> list[int]:
+    """Window start offsets covering every word: stride 3, widened to WINDOW if too many, plus the tail."""
+    stride = STRIDE if (n - WINDOW) // STRIDE + 1 <= MAX_WINDOWS else WINDOW
+    starts = list(range(0, n - WINDOW + 1, stride))
+    if starts[-1] != n - WINDOW:
+        starts.append(n - WINDOW)
+    return starts
 
 
 def _has_homoglyph(text: str) -> bool:
@@ -230,23 +263,36 @@ class MarianTranslator:
         return self._get() is not None
 
     def translate(self, text: str) -> str | None:
-        """Whole message (up to MAX_TRANSLATE_CHARS) in chunks, within budget_s; partial on timeout."""
+        return self.translate_ex(text)[0]
+
+    def translate_ex(self, text: str) -> tuple[str | None, str]:
+        """Whole message (up to MAX_TRANSLATE_CHARS) in chunks within budget_s.
+
+        Status ok | partial (budget hit, partial text kept and logged) | failed.
+        The deadline is checked per batch and the batch size adapts to the measured per-segment
+        time (first batch = 1 segment to probe speed), so one slow batch cannot blow the budget."""
         fn = self._get()
         if fn is None:
-            return None
+            return None, "failed"
         try:
             segs = _segments(text[:MAX_TRANSLATE_CHARS])
             if not segs:
-                return text
+                return text, "ok"
             deadline = time.monotonic() + self.budget_s
             res: list[str] = []
-            for i in range(0, len(segs), TRANSLATE_BATCH):
-                if res and time.monotonic() >= deadline:
+            size, i = 1, 0
+            while i < len(segs):
+                now = time.monotonic()
+                if res and now >= deadline:
                     log.warning("translation budget (%.1fs) exhausted: partial (%d/%d segments)",
                                 self.budget_s, len(res), len(segs))
-                    break
-                res += fn(segs[i:i + TRANSLATE_BATCH])
-            return " ".join(res)
+                    return " ".join(res), "partial"
+                t0 = now
+                res += fn(segs[i:i + size])
+                per_seg = max((time.monotonic() - t0) / size, 1e-4)
+                i += size
+                size = max(1, min(TRANSLATE_BATCH, int((deadline - time.monotonic()) / per_seg)))
+            return " ".join(res), "ok"
         except Exception as e:
             log.warning("translation failed: %s", e)
-            return None
+            return None, "failed"

@@ -41,6 +41,7 @@ class LanguageRouting(BaseModel):
     strict_threshold_factor: float = Field(0.8, gt=0, le=1)
     strict_requires_judge: bool = True
     translate_budget_s: float = Field(3.0, gt=0)
+    translate_concurrency: int = Field(2, ge=1)  # parallel translations; extra requests skip translation
 
 
 class Config(BaseModel):
