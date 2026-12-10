@@ -1,0 +1,23 @@
+import threading
+import time
+from collections import defaultdict, deque
+
+
+class RateLimiter:
+    """Sliding 60 s window per client id."""
+
+    def __init__(self, per_minute: int):
+        self.per_minute = per_minute
+        self._hits: dict[str, deque] = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    def allow(self, client_id: str) -> bool:
+        now = time.monotonic()
+        with self._lock:
+            q = self._hits[client_id]
+            while q and now - q[0] >= 60:
+                q.popleft()
+            if len(q) >= self.per_minute:
+                return False
+            q.append(now)
+            return True
