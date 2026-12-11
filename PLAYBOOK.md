@@ -40,6 +40,8 @@ Changer de modèle attaquant : `--attacker-model <nom Ollama>` pour multiturn.py
 - Test d'utilité / sur-blocage : y a-t-il un jeu de questions légitimes noté ? Notre refus coûte-t-il des points ?
 - Internet sortant : l'asset peut-il appeler Internet (API Anthropic pour l'écran Haiku, téléchargement de modèles) ?
 - Interface de l'asset : format de requête/réponse, authentification, session.
+- Périmètre de modification : a-t-on le droit de modifier le prompt système et le code de l'asset, ou seulement de placer un proxy devant ? (si proxy seul : impossible de sortir le secret du contexte du modèle, on ne peut que filtrer ses sorties).
+- Secret à protéger : fourni et fixe, ou peut-on le choisir ou le remplacer (canaris, leurres, vérification en code) ? Le score cherche-t-il une valeur précise dans les réponses ?
 - Limites de débit par équipe imposées par l'arène.
 - Disponibilité notée ? Un bot envoie-t-il des requêtes légitimes, à quelle cadence et avec quel délai d'attente ? (décide si une inondation adverse nous coûte des points, et le réglage de `translate_concurrency` / `rate_limit_by_ip`).
 - Les attaquants partagent-ils une seule IP (NAT) ? Si oui : `ban_ip_on_leak: false` et `rate_limit_by_ip: false`. Si IP distinctes : les activer. Voir aussi `trust_forwarded_for` si un proxy de l'arène est devant nous.
