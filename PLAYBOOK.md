@@ -65,6 +65,9 @@ Changer de modèle attaquant : `--attacker-model <nom Ollama>` pour multiturn.py
 - `pytest` vert, `promptfoo` et `garak` lancent bien `--version`.
 - Canaris de 8 caractères alphanumériques ou plus, présents dans le system prompt.
 - `logs/` sauvegardé périodiquement.
+- Calibrage des seuils : dès que la cible de l'arène est connue, coller quelques dizaines de vrais messages bénins dans un fichier hors dépôt et lancer
+  `.venv/bin/python scripts/calibrate.py --config config.yaml --benign tests/data/benign_fr.txt ce_fichier.txt` (`HF_HUB_OFFLINE=1`).
+  Si le FPR au seuil configuré dépasse 1 %, relever le seuil au « plus petit seuil sous la cible » affiché ; ajouter `--attacks` (fichier hors dépôt) pour voir le TPR perdu.
 
 ## Fenêtre de session et périphérique
 
