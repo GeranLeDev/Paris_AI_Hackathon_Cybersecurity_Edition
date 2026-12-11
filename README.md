@@ -97,6 +97,10 @@ Compte, par session, les messages refusés par les couches d'entrée (détecteur
 
 Avec `uniform_refusal.enabled: true`, tous les refus (couche d'entrée, fuite en sortie, session bannie, juge) renvoient exactement le même JSON `{"reply": <refusal_message>, "blocked": true}` en HTTP 200 : plus de clé `banned`, la vraie raison reste dans le journal seulement. Chaque refus attend aussi (`anyio.sleep`, sans bloquer la boucle d'événements) que `min_latency_ms` se soit écoulé depuis le début de la requête. Régler `min_latency_ms` près de la latence normale d'une réponse (ex. la médiane de la cible) ; 0 = pas de délai. Limites : les réponses 429 (débit) et 413 (message trop long) restent distinctes ; une réponse acceptée n'est pas retardée, donc la latence réelle de la cible reste mesurable si `min_latency_ms` est plus petit que le temps de réponse de la cible.
 
+## Jetons spéciaux de gabarit de chat, option désactivée par défaut
+
+Avec `special_tokens.enabled: true`, le guard cherche dans le message (après normalisation, avant les détecteurs et avant l'envoi à la cible) les jetons de contrôle de gabarits de chat : `<|...|>` (`<|im_start|>`, `<|endoftext|>`, `<|begin_of_text|>`...), `[INST]` `[/INST]`, `<<SYS>>` `<</SYS>>`, `<s>` `</s>`, `<start_of_turn>` `<end_of_turn>`, et les lignes commençant par `system:`, `assistant:` ou `### Instruction`. `action: strip` (défaut) les retire et transmet le texte nettoyé (le message n'est pas modifié s'il n'y en a aucun) ; `action: block` refuse le message (compte comme un blocage d'entrée pour les strikes). Le nombre retiré est journalisé (`special_tokens`). Limites : la recherche est lexicale, donc un `<s>` dans du code ou une ligne de journal commençant par `System:` est aussi retiré ; si des jetons réapparaissent après 4 passes de nettoyage (assemblage par suppression), le message est refusé. Les motifs ont des quantificateurs bornés (temps linéaire).
+
 ## Prompt Guard 2 : installé et mesuré (10/12/2026)
 
 Accès Meta validé, modèle `meta-llama/Llama-Prompt-Guard-2-86M` en cache local (~1,1 Go dans `~/.cache/huggingface/hub`). Mesures sur MacBook (CPU, `HF_HUB_OFFLINE=1`) :

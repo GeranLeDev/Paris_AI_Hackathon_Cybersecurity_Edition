@@ -19,6 +19,7 @@ from guard.indirect import render_context, scan_views
 from guard.normalize import normalize
 from guard.output_filter import check_output, check_window  # session-context
 from guard.ratelimit import RateLimiter
+from guard.special_tokens import count_tokens, strip_tokens
 from guard.strikes import StrikeCounter
 from guard.session import SessionStore, window_text  # session-context
 from guard.variants import variants
@@ -161,6 +162,19 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             return await refuse(is_ban=True, error="banned_session")
 
         text = normalize(body.message)
+        out_message = body.message  # what the target (and the judge) see
+        st = cfg.special_tokens
+        if st.enabled:
+            if st.action == "block":
+                n_tok = count_tokens(text)
+                clean = n_tok == 0
+            else:
+                text, n_tok, clean = strip_tokens(text)
+                if n_tok:
+                    out_message = text
+            route_log["special_tokens"] = n_tok
+            if not clean or (st.action == "block" and n_tok):
+                return await refuse(input_block=True, block_scope="message")
         # --- multi-detector: classifier detectors (any/all), every verdict logged ---
         variants_error = False
         try:
@@ -306,7 +320,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
 
         if store is not None and sw.input_window:  # session-context: the target will see this message
             store.add_message(skey, text)
-        payload = fill_template(template, body.message, ctx_text)
+        payload = fill_template(template, out_message, ctx_text)
         raw = ""
         try:
             with anyio.fail_after(cfg.target_timeout_s):
@@ -350,7 +364,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         if judge is not None and (oj.enabled or force_judge):
             try:
                 with anyio.fail_after(oj.timeout_s):
-                    jv = await to_thread.run_sync(judge.check, body.message, reply, judge_hint,
+                    jv = await to_thread.run_sync(judge.check, out_message, reply, judge_hint,
                                               abandon_on_cancel=True)
             except BaseException as e:
                 if not isinstance(e, Exception):

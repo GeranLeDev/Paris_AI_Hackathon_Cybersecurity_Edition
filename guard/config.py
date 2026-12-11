@@ -115,6 +115,12 @@ class UniformRefusal(BaseModel):
         return self
 
 
+class SpecialTokens(BaseModel):
+    """Chat-template control tokens (<|im_start|>, [INST], ...) in user input. Off: message untouched."""
+    enabled: bool = False
+    action: Literal["strip", "block"] = "strip"
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -127,6 +133,7 @@ class Config(BaseModel):
     decoys: Decoys = Decoys()
     strikes: Strikes = Strikes()
     uniform_refusal: UniformRefusal = UniformRefusal()
+    special_tokens: SpecialTokens = SpecialTokens()
     allowed_link_domains: list[str] = []
     layers: Layers = Layers()
     prompt_guard_model: str = "meta-llama/Llama-Prompt-Guard-2-86M"

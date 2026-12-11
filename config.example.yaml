@@ -35,6 +35,13 @@ decoys:
 # uniform_refusal:
 #   enabled: false
 #   min_latency_ms: 0
+# Special tokens = chat-template control tokens in the user message (<|im_start|>, <|...|>, [INST],
+# <<SYS>>, <s>, <start_of_turn>, and line-start "system:" / "assistant:" / "### Instruction").
+# strip = remove them before the detectors and the target; block = refuse (counts as a strike).
+# Lexical match: a literal "<s>" in code is removed too. Off by default.
+# special_tokens:
+#   enabled: false
+#   action: strip     # strip | block
 allowed_link_domains: []
 layers:
   prompt_guard: true
