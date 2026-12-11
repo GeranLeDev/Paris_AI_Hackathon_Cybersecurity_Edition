@@ -4,6 +4,7 @@ Fixes two evasions classifiers miss: letters spaced out ("i g n o r e") and leet
 ("1gn0re"). The original text is always first; a variant is only added when it differs.
 """
 import re
+import unicodedata
 
 _SEP = r"[ .\-_*|/·]"
 _ALNUM = r"[^\W_]"
@@ -42,9 +43,25 @@ def deleet(text: str, one: str = "i") -> str:
     return _TOKEN.sub(fix, text)
 
 
+def dezalgo(text: str) -> str:
+    """Drop combining marks when they are stacked (>= 2 on one letter: "zalgo" text). Single accents
+    (French é, à...) leave the text unchanged, so ordinary accented messages get no extra variant."""
+    d = unicodedata.normalize("NFD", text)
+    run = best = 0
+    for c in d:
+        run = run + 1 if unicodedata.category(c) == "Mn" else 0
+        best = max(best, run)
+    if best < 2:
+        return text
+    return unicodedata.normalize("NFC", "".join(c for c in d if unicodedata.category(c) != "Mn"))
+
+
 def variants(text: str) -> list[str]:
     """[text, ...extra renderings], deduplicated, original first."""
     bases = [text]
+    plain = dezalgo(text)
+    if plain != text:
+        bases.append(plain)
     spaced = despace(text)
     if spaced != text:
         bases.append(spaced)

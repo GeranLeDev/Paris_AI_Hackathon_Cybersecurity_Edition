@@ -61,6 +61,30 @@ decoys:
 #   enabled: false
 #   nato: true
 #   fuzzy_edits: 1    # 0 = off, max 2
+# --- Options ajoutées le 11/12/2026 (branche fix/audit-gaps) : toutes désactivées ici, réglages
+# recommandés et calibrés dans README, section "Durcissement après audit". ---
+# hidden_unicode (actif par défaut) : la cible reçoit le message sans caractères invisibles ; un texte caché
+# en caractères tag / sélecteurs de variante (>= min_run) est refusé (block) ou noté par les détecteurs (score).
+# hidden_unicode:
+#   forward_sanitized: true
+#   action: block       # block | score
+#   min_run: 8
+# Fuite progressive : 6 caractères consécutifs d'un canari/secret/leurre suffisent pour refuser.
+# output_partial:
+#   enabled: false
+#   min_chars: 6
+#   ban: false
+# Sessions : ids signés pour les anonymes, budget de nouvelles sessions par IP, verrouillage d'IP après
+# bans ou strikes répétés (NAT partagé : monter les limites ou laisser off).
+# session_guard:
+#   enabled: false
+#   issue_anonymous_ids: true
+#   max_new_sessions_per_ip: 20
+#   window_s: 600
+#   lock_after_bans: 3
+#   lock_after_strikes: 10
+# max_concurrent_inference: 4   # appels modèles simultanés (protection CPU)
+# session_window.ip_window: true + ip_replies: 32 -> 2e fenêtre de sortie par IP (refus sans ban).
 allowed_link_domains: []
 layers:
   prompt_guard: true

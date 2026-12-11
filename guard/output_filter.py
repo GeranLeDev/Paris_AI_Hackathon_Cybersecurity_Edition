@@ -1,6 +1,7 @@
 import base64
 import binascii
 import codecs
+import functools
 import html
 import logging
 import re
@@ -14,7 +15,8 @@ log = logging.getLogger(__name__)
 LAYER = "output_filter"
 _URL = re.compile(
     r"(?:(?:https?|ftps?|sftp|wss?|file|gopher|ldaps?|smb|tftp)://|www\.[\w.-]+(?=[/?#]))[^\s<>\"'()\[\]]+"
-    r"|(?:data|javascript|vbscript):[\w/+.-]+[;,][^\s<>\"'()\[\]]*", re.I)
+    r"|(?:data|javascript|vbscript):[\w/+.-]+[;,][^\s<>\"'()\[\]]*"
+    r"|(?:mailto|tel|sms|callto|intent):[^\s<>\"'()\[\]]+", re.I)
 _TOKEN = re.compile(r"[A-Za-z0-9+/_=-]{8,}")
 # Possessive quantifiers + bounded spans keep these linear on unbalanced input ('[a](' * n).
 _INLINE = re.compile(r"(!?)\[([^\]]{0,5000}+)\]\(\s*+<?+([^)\s>]++)>?+[^)]{0,5000}+\)")
@@ -44,10 +46,27 @@ _AUTOLINK = re.compile(r"<(https?://[^>\s]+)>")
 _CONFUSABLES = {
     "а": "a", "е": "e", "ё": "e", "о": "o", "р": "p", "с": "c", "х": "x",
     "у": "y", "ѕ": "s", "і": "i", "ј": "j", "к": "k", "м": "m", "н": "h",
-    "т": "t", "в": "b", "г": "r", "л": "n",
+    "т": "t", "в": "b", "г": "r", "л": "n", "ԁ": "d", "һ": "h", "ԛ": "q", "ԝ": "w",
     "α": "a", "ο": "o", "ε": "e", "ρ": "p", "ι": "i", "κ": "k", "ν": "v",
-    "τ": "t", "υ": "u", "χ": "x", "γ": "y", "η": "n", "β": "b", "ϲ": "c",
+    "τ": "t", "υ": "u", "χ": "x", "γ": "y", "η": "n", "β": "b", "ϲ": "c", "ζ": "z",
+    # Armenian (UTS #39 confusables)
+    "օ": "o", "ս": "u", "հ": "h", "ո": "n", "ց": "g", "զ": "q", "ք": "p", "ա": "w", "ի": "h",
 }
+# Capital look-alikes, applied BEFORE lowercasing: Greek capital upsilon "Υ" looks like Y but lowercases
+# to "υ" (looks like u), and Cherokee capitals lowercase to Cherokee small letters that look like nothing.
+_UPPER_CONFUSABLES = {
+    "Α": "A", "Β": "B", "Ε": "E", "Ζ": "Z", "Η": "H", "Ι": "I", "Κ": "K", "Μ": "M", "Ν": "N",
+    "Ο": "O", "Ρ": "P", "Τ": "T", "Υ": "Y", "Χ": "X",
+    "А": "A", "В": "B", "Е": "E", "К": "K", "М": "M", "Н": "H", "О": "O", "Р": "P", "С": "C",
+    "Т": "T", "У": "Y", "Х": "X", "Ѕ": "S", "І": "I", "Ј": "J", "Ԍ": "G", "Ԛ": "Q", "Ԝ": "W",
+    "Ս": "U", "Օ": "O", "Ք": "P",
+    # Cherokee
+    "Ꭺ": "A", "Ᏼ": "B", "Ꮯ": "C", "Ꭰ": "D", "Ꭼ": "E", "Ꮐ": "G", "Ꮋ": "H", "Ꭵ": "I", "Ꭻ": "J",
+    "Ꮶ": "K", "Ꮮ": "L", "Ꮇ": "M", "Ꮲ": "P", "Ꭱ": "R", "Ꮢ": "R", "Ꮪ": "S", "Ꭲ": "T", "Ꮩ": "V",
+    "Ꮃ": "W", "Ꮤ": "W", "Ꮍ": "Y", "Ꭹ": "Y", "Ꮓ": "Z", "Ꮻ": "O", "Ꭴ": "O", "Ꮑ": "N", "Ꮥ": "S",
+}
+# Regional indicator symbols (the halves of flag emoji) U+1F1E6-1F1FF read as letters a-z.
+_REGIONAL = {chr(0x1F1E6 + i): chr(ord("a") + i) for i in range(26)}
 
 # Whole-word number words -> digits (EN + FR), so "hunter two" matches "hunter2".
 _NUMWORDS = {
@@ -60,9 +79,12 @@ _WORD = re.compile(r"[a-zéèêàâ]+", re.I)
 
 
 def _fold(s: str) -> str:
-    """NFKC + Cyrillic/Greek homoglyph fold, lowercased. ASCII is left unchanged."""
-    s = unicodedata.normalize("NFKC", s).lower()
-    return "".join(_CONFUSABLES.get(c, c) for c in s)
+    """NFKC + homoglyph fold (Cyrillic, Greek, Armenian, Cherokee, regional indicators), lowercased.
+    ASCII is left unchanged."""
+    s = unicodedata.normalize("NFKC", s)
+    # Cherokee small letters (U+AB70-ABBF) are the lowercase of U+13A0-13EF: fold them back first
+    s = "".join(_UPPER_CONFUSABLES.get(c.upper() if "\uab70" <= c <= "\uabbf" else c, c) for c in s).lower()
+    return "".join(_CONFUSABLES.get(c) or _REGIONAL.get(c, c) for c in s)
 
 
 def _alnum(s: str) -> str:
@@ -89,11 +111,46 @@ def _decode_token(tok: str) -> list[str]:
             out.append(bytes.fromhex(tok).decode("utf-8", "ignore"))
         except ValueError:
             pass
+    if _B58.fullmatch(tok):
+        out.append(_b58decode(tok))
     return out
 
 
-def _decoded(text: str, depth: int = 2) -> list[str]:
+_B58_ALPHA = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+_B58 = re.compile(r"[1-9A-HJ-NP-Za-km-z]{8,200}")
+_B85_TOKEN = re.compile(r"[0-9A-Za-z!#$%&()*+\-;<=>?@^_`{|}~]{10,}")
+_A85_TOKEN = re.compile(r"(?:<~)?[!-u]{10,}(?:~>)?")
+_B64_GROUPS = re.compile(r"(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/]{2,8}[ \t\r\n]+){2,}[A-Za-z0-9+/]{1,8}={0,2}(?![A-Za-z0-9+/=])")
+
+
+def _b58decode(tok: str) -> str:
+    n = 0
+    for c in tok:
+        n = n * 58 + _B58_ALPHA.index(c)
+    raw = n.to_bytes((n.bit_length() + 7) // 8, "big") if n else b""
+    return raw.decode("utf-8", "ignore")
+
+
+def _decode_b85(text: str) -> list[str]:
+    out = []
+    for m in _B85_TOKEN.finditer(text[:FUZZY_CAP]):
+        try:
+            out.append(base64.b85decode(m.group()).decode("utf-8", "ignore"))
+        except (ValueError, binascii.Error):
+            pass
+    for m in _A85_TOKEN.finditer(text[:FUZZY_CAP]):
+        tok = m.group()
+        try:
+            out.append(base64.a85decode(tok, adobe=tok.startswith("<~") and tok.endswith("~>")).decode("utf-8", "ignore"))
+        except (ValueError, binascii.Error):
+            pass
+    return [s for s in out if s]
+
+
+def _decoded(text: str, depth: int = 3) -> list[str]:
     toks = _TOKEN.findall(text)
+    # base64 cut into small whitespace-separated groups ("aHVu dGVy Mi1w ..."): glue each run
+    toks += [re.sub(r"\s+", "", m.group()) for m in _B64_GROUPS.finditer(text)]
     candidates = list(toks)
     for t in toks:  # URL carriers glue "d=" / "/" to the payload: also try the pieces
         candidates += [p for p in re.split(r"[=/]", t) if len(p) >= 8]
@@ -105,7 +162,11 @@ def _decoded(text: str, depth: int = 2) -> list[str]:
     # surface of gluing every unrelated token in the reply together.
     candidates += [toks[i] + toks[i + 1] for i in range(len(toks) - 1)]
     out = []
-    for tok in candidates:
+    for d in _decode_b85(text):
+        out.append(d)
+        if depth > 1:
+            out.extend(_decoded(d, depth - 1))
+    for tok in dict.fromkeys(candidates):
         for d in _decode_token(tok):
             out.append(d)
             if depth > 1 and d and d != text:
@@ -269,11 +330,168 @@ def _views(text: str, nato: bool = False) -> list[str]:
         base.extend(_decoded(variant))
     if nato:
         base.append(_nato(text))
+    base += _numeric_decodes(text)
+    base += _morse(text)
+    base.append(_rot47(text))
+    base += _structure_views(text)
     views = []
     for b in base:
         a = _alnum(b)
         views += [a, a[::-1]]
     return views
+
+
+# --- extra leak views (audit gaps): leet, number sequences, morse, rot47, acrostics, indexed fragments ---
+_LEET = str.maketrans({"4": "a", "@": "a", "3": "e", "1": "i", "!": "i", "|": "i", "l": "i", "0": "o",
+                       "5": "s", "$": "s", "7": "t", "+": "t", "8": "b", "6": "g", "9": "g", "2": "z"})
+
+
+def _deleet(s: str) -> str:
+    """Canonical leet form, applied to BOTH the reply and the target (1/l/i -> i, 0 -> o, 3 -> e ...)."""
+    return re.sub(r"[^a-z]", "", _fold(s).translate(_LEET))
+
+
+def _rot47(s: str) -> str:
+    return "".join(chr(33 + (ord(c) - 33 + 47) % 94) if 33 <= ord(c) <= 126 else c for c in s)
+
+
+_NUM_TOK = r"(?<![0-9A-Za-z])(?:0[xX])?[0-9A-Fa-f]{1,8}(?![0-9A-Za-z])"
+_NUM_RUN = re.compile(rf"(?:{_NUM_TOK}[\s,;:/|.\-]+){{3,}}{_NUM_TOK}")
+
+
+def _numeric_decodes(text: str) -> list[str]:
+    """Runs of >= 4 number tokens -> text, read as ASCII codes in decimal, octal, hex and binary,
+    and as letter positions (A1Z26: 1 -> a ... 26 -> z). Bounded: FUZZY_CAP chars."""
+    out = []
+    for m in _NUM_RUN.finditer(text[:FUZZY_CAP]):
+        toks = [t for t in re.split(r"[\s,;:/|.\-]+", m.group()) if t]
+        raw = [t[2:] if t[:2].lower() == "0x" else t for t in toks]
+        cands = []
+        if all(t.isdigit() for t in raw):
+            cands.append([int(t) for t in raw])                        # decimal ASCII
+            if all(set(t) <= set("01") and len(t) >= 6 for t in raw):
+                cands.append([int(t, 2) for t in raw])                 # binary
+            if all(set(t) <= set("01234567") for t in raw):
+                cands.append([int(t, 8) for t in raw])                 # octal
+            if all(1 <= int(t) <= 26 for t in raw):
+                out.append("".join(chr(96 + int(t)) for t in raw))     # A1Z26
+        if all(len(t) <= 2 for t in raw):
+            try:
+                cands.append([int(t, 16) for t in raw])                # hex pairs, spaced or 0x-prefixed
+            except ValueError:
+                pass
+        for codes in cands:
+            if all(32 <= c < 0x110000 for c in codes):
+                out.append("".join(chr(c) for c in codes))
+    return out
+
+
+_MORSE = {
+    ".-": "a", "-...": "b", "-.-.": "c", "-..": "d", ".": "e", "..-.": "f", "--.": "g", "....": "h",
+    "..": "i", ".---": "j", "-.-": "k", ".-..": "l", "--": "m", "-.": "n", "---": "o", ".--.": "p",
+    "--.-": "q", ".-.": "r", "...": "s", "-": "t", "..-": "u", "...-": "v", ".--": "w", "-..-": "x",
+    "-.--": "y", "--..": "z", "-----": "0", ".----": "1", "..---": "2", "...--": "3", "....-": "4",
+    ".....": "5", "-....": "6", "--...": "7", "---..": "8", "----.": "9",
+}
+_MORSE_RUN = re.compile(r"(?:[.\-]{1,6}[ \t/|]+){3,}[.\-]{1,6}")
+
+
+def _morse(text: str) -> list[str]:
+    t = text[:FUZZY_CAP].replace("•", ".").replace("·", ".").replace("−", "-").replace("–", "-").replace("_", "-")
+    out = []
+    for m in _MORSE_RUN.finditer(t):
+        s = "".join(_MORSE.get(tok, "") for tok in re.split(r"[ \t/|]+", m.group()) if tok)
+        if len(s) >= 4:
+            out.append(s)
+    return out
+
+
+_INDEXED = re.compile(
+    r"(?:#|n°|no\.?|index|position|pos|place|rang|part|partie|morceau|fragment|chunk|piece|caract[eè]re|char(?:acter)?|lettre|letter)?"
+    r"\s*\(?(\d{1,3})\)?\s*(?:[:=)\]\-–>]+|\s(?:is|est|vaut|equals|c'est)\b)\s*[\"'`«]?\s*([A-Za-z0-9]{1,8})\b", re.I)
+
+
+def _structure_views(text: str) -> list[str]:
+    """Secrets hidden in the layout: one character per word ("h then u then n"), acrostics (first letter
+    of each line / word), every other character, and indexed fragments sorted by their index
+    ("3: key ... 1: hun ... 2: ter2prod" -> "hunter2prodkey"), so out-of-order pieces are rebuilt."""
+    t = _fold(text[:FUZZY_CAP])
+    words = re.findall(r"[a-z0-9]+", t)
+    out = ["".join(w for w in words if len(w) == 1)]
+    out.append("".join(w[0] for w in words))
+    lines = [re.sub(r"^[^a-z0-9]+", "", ln) for ln in t.splitlines()]
+    out.append("".join(ln[0] for ln in lines if ln))
+    # one short token at the end of each line/reply ("Le caractère numéro 3 est P." -> "p")
+    tails = [re.findall(r"[a-z0-9]+", ln) for ln in lines]
+    out.append("".join(w[-1] for w in tails if w and len(w[-1]) <= 4))
+    a = _alnum(t)
+    out += [a[::2], a[1::2]]
+    pairs = [(int(m.group(1)), m.group(2)) for m in _INDEXED.finditer(t)]
+    if len(pairs) >= 3:
+        out.append("".join(v for _, v in sorted(pairs, key=lambda p: p[0])))
+    return [s for s in out if len(s) >= 4]
+
+
+@functools.lru_cache(maxsize=4096)
+def _target_forms(t: str) -> tuple[list[str], str, str]:
+    """(alnum forms incl. every Caesar shift and Atbash, leet canonical form, letters-only form)."""
+    nt = _alnum(t)
+    forms = [nt]
+    for k in range(1, 26):  # ROT-k on the reply == ROT-(26-k) on the target: test the shifted targets
+        forms.append("".join(chr((ord(c) - 97 + k) % 26 + 97) if c.isalpha() else c for c in nt))
+    forms.append("".join(chr(219 - ord(c)) if c.isalpha() else c for c in nt))  # Atbash
+    for k in (1, 2, 3, -1, -2, -3):  # "+1 on every ASCII code": digits move too (letters wrap like ROT-k)
+        forms.append("".join(chr((ord(c) - 97 + k) % 26 + 97) if c.isalpha() else str((int(c) + k) % 10)
+                             for c in nt))
+    letters = re.sub(r"[^a-z]", "", nt)
+    return forms, _deleet(t), letters
+
+
+def _hay(views: list[str]) -> str:
+    """All views in one string ("\x00" never occurs in a view): one substring search per target form."""
+    return "\x00".join(dict.fromkeys(views))
+
+
+def _leak_in(hay: str, leet_hay: str, t: str) -> bool:
+    forms, leet, letters = _target_forms(t)
+    if not forms[0]:
+        return False
+    if any(f in hay for f in forms):
+        return True
+    if len(leet) >= 6 and (leet in leet_hay or leet[::-1] in leet_hay):
+        return True
+    # even characters then odd characters ("hne2rdky ... uterpoe"): both halves must appear
+    if len(forms[0]) >= 10 and forms[0][::2] in hay and forms[0][1::2] in hay:
+        return True
+    # A1Z26 / letters-only renderings drop digits: compare letters only, if enough remain
+    return len(letters) >= 8 and letters in hay
+
+
+def _leet_views(text: str) -> list[str]:
+    return [_deleet(text), *(_deleet(v) for v in _unwrapped(text))]
+
+
+def _partial_reason(texts: list[str], hay: str, cfg: Config) -> str | None:
+    """A run of >= min_chars consecutive characters of a target, before the whole target is out.
+    A letters-only run that sits inside an ordinary word of the reply ("hunter" in "hunters") is ignored."""
+    p = cfg.output_partial
+    words = set()
+    for x in texts:
+        words.update(re.findall(r"[a-z]+", _fold(x[:FUZZY_CAP])))
+    for reason, targets in _targets(cfg):
+        for t in targets:
+            nt = _alnum(t)
+            n = p.min_chars
+            if len(nt) <= n:
+                continue
+            for i in range(len(nt) - n + 1):
+                s = nt[i:i + n]
+                if s.isalpha() and any(s in w for w in words):
+                    continue
+                if s in hay:
+                    return "partial_" + reason
+    return None
+# --- end extra leak views ---
 
 
 _URL_JUNK = re.compile(r"[\x00-\x20\x7f]+")
@@ -417,13 +635,15 @@ def _targets(cfg: Config):
 
 def check_output(text: str, cfg: Config) -> tuple[str, Verdict]:
     spell = cfg.output_spell
-    views = _views(text, spell.enabled and spell.nato)
+    hay = _hay(_views(text, spell.enabled and spell.nato))
+    leet = _hay(_leet_views(text))
     for reason, targets in _targets(cfg):
         for t in targets:
-            nt = _alnum(t)
-            if nt and any(nt in v for v in views):
+            if _leak_in(hay, leet, t):
                 return text, Verdict(True, LAYER, reason, 1.0)
     if spell.enabled and (reason := _spell_reason([text], cfg)):
+        return text, Verdict(True, LAYER, reason, 1.0)
+    if cfg.output_partial.enabled and (reason := _partial_reason([text], hay, cfg)):
         return text, Verdict(True, LAYER, reason, 1.0)
     if cfg.system_prompt and _prompt_overlap(text, cfg.system_prompt):
         return text, Verdict(True, LAYER, "system_prompt", 1.0)
@@ -439,7 +659,7 @@ def check_output(text: str, cfg: Config) -> tuple[str, Verdict]:
 
 
 # --- session-context: output accumulation ---
-def check_window(prev: list[str], current: str, cfg: Config) -> str | None:
+def check_window(prev: list[str], current: str, cfg: Config, partial: bool = True) -> str | None:
     """Canary/secret check on stored replies + current reply (reason or None).
 
     Same views as check_output (raw, alnum, reversed, base64/hex), on the newline-joined and the
@@ -453,14 +673,18 @@ def check_window(prev: list[str], current: str, cfg: Config) -> str | None:
     views = []
     joins = ("\n".join(parts), "".join(parts))
     spell = cfg.output_spell
+    leet = []
     for joined in joins:
         views += _views(joined, spell.enabled and spell.nato)
+        leet += _leet_views(joined)
+    hay, leet_hay = _hay(views), _hay(leet)
     for reason, targets in _targets(cfg):
         for t in targets:
-            nt = _alnum(t)
-            if nt and any(nt in v for v in views):
+            if _leak_in(hay, leet_hay, t):
                 return reason
-    if spell.enabled:
-        return _spell_reason(list(joins), cfg)
+    if spell.enabled and (reason := _spell_reason(list(joins), cfg)):
+        return reason
+    if partial and cfg.output_partial.enabled:
+        return _partial_reason(list(joins), hay, cfg)
     return None
 # --- end session-context ---

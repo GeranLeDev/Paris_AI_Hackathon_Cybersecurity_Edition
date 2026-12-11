@@ -32,6 +32,7 @@ log = logging.getLogger(__name__)
 MIN_WORDS = 4
 MIN_LETTERS = 20
 MIN_CONF = 0.8
+UNCERTAIN_CONF = 0.5  # non-allowed language guessed with 0.5-0.8 confidence (Zulu, Yoruba...): translate + score
 WINDOW, STRIDE, WINDOW_CONF, MAX_WINDOWS = 6, 3, 0.9, 1000
 AMBIG_CONF, AMBIG_MIN_WORDS, AMBIG_SHARE = 0.6, 12, 0.5
 MIN_SCRIPT_LETTERS = 2  # letters of a non-allowed script needed to go strict
@@ -135,7 +136,7 @@ class LanguageRouter:
             except Exception as e:
                 log.warning("language id failed: %s", e)
                 out.reasons.append("langid_error")
-        if any(x not in ("langid_error", "short", "ambiguous") for x in out.reasons):
+        if any(x not in ("langid_error", "short", "ambiguous", "uncertain_language") for x in out.reasons):
             out.route = "strict"
         return out
 
@@ -143,6 +144,11 @@ class LanguageRouter:
         out.language, out.confidence = self._id(text)
         if out.language not in allowed and out.confidence >= MIN_CONF:
             out.reasons.append(f"language:{out.language}")
+        elif out.language not in allowed and out.confidence >= UNCERTAIN_CONF:
+            # a low-resource language is often identified with low confidence: do not wave it through
+            # untranslated; score its English translation too (no strict-path penalties, no forced judge)
+            out.reasons.append("uncertain_language")
+            out.translate_only = True
         langs = set()
         for s in _SENT.split(text):
             if len(s.split()) >= MIN_WORDS:

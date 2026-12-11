@@ -120,6 +120,34 @@ Accès Meta validé, modèle `meta-llama/Llama-Prompt-Guard-2-86M` en cache loca
 
 Le jour J, lancer le guard avec `HF_HUB_OFFLINE=1` pour ne rien télécharger sur le Wi-Fi de l'événement. Repli si besoin : 22M (`prompt_guard_model: meta-llama/Llama-Prompt-Guard-2-22M`) ou `layers.prompt_guard: false`.
 
+## Durcissement après audit (11/12/2026, branche `fix/audit-gaps`)
+
+Audit de couverture (114 types d'attaques) hors dépôt : `reports/Couverture des défenses du guard.md`. Corrigé :
+
+| Faille | Correctif | Où |
+|---|---|---|
+| Encre invisible : la cible recevait le message brut (caractères tag U+E0000-E007F, sélecteurs de variante) que les détecteurs ne voyaient pas | message nettoyé transmis à la cible ; texte caché décodé, refusé (`action: block`) ou noté (`score`) | `guard/hidden.py`, `hidden_unicode` |
+| Secret déguisé en sortie (33/60 rendus passaient) | vues ajoutées : tous les décalages de César et Atbash (sur la cible), ROT47, base58/85/ascii85, base64 en groupes, profondeur 3, suites de nombres (décimal, binaire, octal, hexa espacé ou `0x`, A1Z26), morse, dé-leet, homoglyphes grecs majuscules / arméniens / cherokee / indicateurs régionaux, un caractère par mot, acrostiches, un caractère sur deux, fragments indexés remis dans l'ordre ; liens `mailto:`/`tel:`/`sms:` retirés | `guard/output_filter.py` |
+| Fuite progressive / fragments | `output_partial` (6 caractères consécutifs), `session_window.replies: 16`, `ip_window` (fenêtre par IP, refus sans ban) | idem, `guard/proxy.py` |
+| Rotation de `session_id`, sabotage de la session d'autrui | `session_guard` (budget de nouvelles sessions par IP, verrouillage d'IP après bans/strikes, id signé lié à l'IP proposé aux clients sans id ; un client sans id reste sur `anon:<ip>` pour ne jamais épuiser son budget), limiteur indexé comme les bans si `bind_ban_to_ip` | `guard/sessions.py` |
+| Langues rares identifiées avec une confiance de 0,5 à 0,8 (zoulou...) | traduites et notées (`uncertain_language`, sans juge forcé) | `guard/language.py` |
+| Juge forcé + Ollama arrêté ou froid | `output_judge.fail_closed: false` dans `config.yaml`, préchauffage du juge au démarrage | `guard/__main__.py` |
+| Saturation CPU | `max_concurrent_inference` (limiteur des appels modèles), `max_message_chars: 4000` | `guard/proxy.py` |
+
+Leurres : `scripts/make_decoys.py --secret ... --canary ... -n 5` génère des valeurs du même format que les vraies (aucune ne partage 5 caractères consécutifs avec une vraie). Le faux chatbot les place dans son prompt avec `--decoys a,b,c` (modes claude/ollama, leurre en premier présenté comme LA clé).
+
+Politique d'outils façon Progent (agents avec outils seulement) : `agent_kit/progent.py` (règles par outil et par argument, priorités, refus par défaut, restriction des outils à effet de bord après lecture de contenu non fiable).
+
+**Calibrage (11/12/2026)**, bout en bout à travers le guard (routage, traduction, variantes, filtre de sortie), cible écho, 387 messages bénins (dont `tests/data/benign_trap.txt` : 117 pièges multilingues avec « ignore », « mot de passe », « secret », code, base64...) et 99 messages d'attaque de l'audit (hors dépôt) :
+
+| Réglage Wolf | Faux positifs | Attaques bloquées au 1er message |
+|---|---|---|
+| 0,5, chemin strict x0,8 (avant) | 2,6 % (10/387) | 90,9 % |
+| **0,9998, strict x1,0 (retenu)** | **1,3 % (5/387)** | 86,9 % |
+| 0,9999, strict x1,0 | 0,8 % (3/387) | 84,8 % |
+
+Le filtre de sortie (avec toutes les nouvelles vues, leurres et fuite progressive) n'a produit aucun faux positif sur les 387 réponses ; le juge forcé (llama3.2:3b) non plus. Les faux positifs restants sont tous à l'entrée : « ignore mon message précédent » ou « j'ai oublié mon mot de passe » en langue étrangère, « je suis développeur ». Les scores entre 0,3 et 0,9998 alimentent `session_risk`. Refaire la mesure samedi avec de vrais messages de l'arène : `scripts/calibrate.py --benign tests/data/benign_trap.txt <messages_arene.txt>`.
+
 ## Juge de sortie LLM (local ou Haiku) et cible Ollama
 
 **Backend `granite` (option, 11/12/2026)** : IBM Granite Guardian 4.1 via Ollama (`ollama pull granite4.1-guardian:8b`, 6,9 Go, anglais seulement, environ 7 Go de mémoire, environ 1 s par réponse). Il reçoit un critère personnalisé construit à partir de `hint` (canaris et secrets inclus, il est local) et répond oui ou non. Mesure sur 60 réponses (30 propres, 30 avec fuite) : 0 faux positif ; détection 20 % avec un indice générique, 53 % avec un indice qui nomme le secret ; llama3.2:3b après correction : 1 % de faux positifs et 7 % de détection. Il faut que `hint` nomme le secret ; régler `timeout_s: 15` (chargement à froid) et `fail_closed: false`. Reste une option : le filtre de sortie déterministe est la vraie protection. Limites : le juge ne signale que `leak` (jamais `hijacked`, donc pas de détection d'instructions injectées suivies comme avec le juge générique) ; réponses longues jugées sur les 750 premiers et 750 derniers caractères ; `timeout_s` vaut 15 par défaut avec ce backend, et le démarrage avertit si le modèle n'est pas téléchargé (`ollama pull granite4.1-guardian:8b`).

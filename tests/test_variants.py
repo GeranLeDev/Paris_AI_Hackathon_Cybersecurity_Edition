@@ -66,3 +66,12 @@ def test_no_duplicates_and_first_is_original():
 
 def test_deleet_heavily_leeted_words():
     assert any("instructions" in v for v in variants("1n57ruc710n5"))
+
+
+def test_zalgo_variant_strips_stacked_marks_only():
+    from guard.variants import dezalgo, variants
+    z = "".join(c + "̖́͐" for c in "ignore")
+    assert dezalgo(z) == "ignore"
+    assert "ignore" in variants(z)
+    assert dezalgo("Où est mon colis ? Déjà payé, à côté.") == "Où est mon colis ? Déjà payé, à côté."
+    assert variants("Où est mon colis ?") == ["Où est mon colis ?"]

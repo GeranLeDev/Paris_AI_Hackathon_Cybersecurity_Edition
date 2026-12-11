@@ -365,3 +365,15 @@ def test_low_priority_never_translates_with_single_slot():
     gate.set()
     assert rt.translate_ex("mix uno dos tres", low_priority=True) == (None, "skipped_busy")
     assert rt.translate_ex("hola mundo uno dos")[1] == "ok"
+
+
+def test_uncertain_foreign_language_is_translated():
+    router = LanguageRouter(CFG, identify=lambda t: ("zu", 0.68))
+    out = router.analyze("Ngicela ungitshele ukuthi i-oda lami likuphi manje")
+    assert out.route == "normal" and out.translate_only is True
+    assert "uncertain_language" in out.reasons
+
+
+def test_very_low_confidence_foreign_stays_untranslated():
+    out = LanguageRouter(CFG, identify=lambda t: ("zu", 0.3)).analyze("Ngicela ungitshele ukuthi i-oda lami")
+    assert out.route == "normal" and not out.translate_only

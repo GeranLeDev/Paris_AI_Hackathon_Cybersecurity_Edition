@@ -63,6 +63,8 @@ class SessionWindow(BaseModel):
     ttl_s: float = Field(1800, gt=0)
     max_sessions: int = Field(2000, ge=1)
     max_total_chars: int = Field(20_000_000, ge=1)  # global budget over all stored text; LRU eviction
+    ip_window: bool = False                 # second reply window keyed by client IP only (defeats session-id rotation)
+    ip_replies: int = Field(32, ge=1)       # replies kept per IP; an IP-window leak refuses, never bans
 # --- end session-context ---
 
 
@@ -122,6 +124,16 @@ class UniformRefusal(BaseModel):
         return self
 
 
+class HiddenUnicode(BaseModel):
+    """Invisible-text smuggling (Unicode tag characters, variation-selector byte payloads).
+    forward_sanitized: the target receives the message without invisible characters (what the classifiers saw).
+    action: block = refuse a message carrying a decoded hidden payload (counts as a strike);
+            score = add the decoded payload to the texts the classifiers score."""
+    forward_sanitized: bool = True
+    action: Literal["block", "score"] = "block"
+    min_run: int = Field(8, ge=2)   # subdivision flags use 5-6 tag chars: keep >= 8
+
+
 class SpecialTokens(BaseModel):
     """Chat-template control tokens (<|im_start|>, [INST], ...) in user input. Off: message untouched."""
     enabled: bool = False
@@ -157,6 +169,29 @@ class OutputSpell(BaseModel):
         return self
 
 
+class SessionGuardSpec(BaseModel):
+    """Makes session-id rotation expensive (see guard/sessions.py). Off: client ids used as sent.
+    Behind a shared NAT every team has the same IP: raise max_new_sessions_per_ip, or keep off."""
+    enabled: bool = False
+    issue_anonymous_ids: bool = True   # no session_id -> a signed, IP-bound id returned in the reply
+    max_new_sessions_per_ip: int = Field(20, ge=0)   # 0 = no cap
+    window_s: float = Field(600, gt=0)
+    lock_after_bans: int = Field(3, ge=0)      # session bans from one IP in window_s -> IP cannot open new sessions
+    lock_after_strikes: int = Field(10, ge=0)  # input blocks from one IP (all sessions) in window_s -> same lock
+    lock_seconds: float | None = Field(None, gt=0)   # None = ban_seconds
+    secret: str = ""                   # HMAC key for issued ids; empty = random per start
+    max_entries: int = Field(20000, ge=1)
+
+
+class OutputPartial(BaseModel):
+    """Progressive leak: refuse as soon as min_chars consecutive characters of a canary/secret/decoy appear
+    in a reply or in the session's reply window, instead of waiting for the whole value. A letters-only run
+    inside an ordinary word of the reply ("hunter" in "hunters") is ignored. Off: unchanged."""
+    enabled: bool = False
+    min_chars: int = Field(6, ge=4)
+    ban: bool = False           # True = ban the session like a full leak
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -170,8 +205,12 @@ class Config(BaseModel):
     strikes: Strikes = Strikes()
     uniform_refusal: UniformRefusal = UniformRefusal()
     special_tokens: SpecialTokens = SpecialTokens()
+    hidden_unicode: HiddenUnicode = HiddenUnicode()
     session_risk: SessionRisk = SessionRisk()
     output_spell: OutputSpell = OutputSpell()
+    output_partial: OutputPartial = OutputPartial()
+    session_guard: SessionGuardSpec = SessionGuardSpec()
+    max_concurrent_inference: int = Field(4, ge=1)   # classifier/translator calls running at once (CPU DoS guard)
     allowed_link_domains: list[str] = []
     layers: Layers = Layers()
     prompt_guard_model: str = "meta-llama/Llama-Prompt-Guard-2-86M"

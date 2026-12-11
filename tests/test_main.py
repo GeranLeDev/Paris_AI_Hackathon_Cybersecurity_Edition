@@ -229,3 +229,19 @@ def test_ollama_has_model_matching(monkeypatch):
     assert m.ollama_has_model("http://x", "qwen2.5:14b") is False
     monkeypatch.setattr(httpx, "get", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
     assert m.ollama_has_model("http://x", "llama3.2:3b") is None
+
+
+def test_warm_judge_calls_check_and_swallows_errors():
+    from guard.__main__ import warm_judge
+
+    class J:
+        calls = 0
+
+        def check(self, *a):
+            J.calls += 1
+            raise RuntimeError("cold")
+
+    assert warm_judge(None) is None
+    t = warm_judge(J())
+    t.join(2)
+    assert J.calls == 1
