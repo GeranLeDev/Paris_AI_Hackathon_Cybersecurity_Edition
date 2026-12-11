@@ -142,3 +142,5 @@ Procédure : mettre 3 à 5 faux secrets du même format que le vrai dans le prom
 15. Un proxy ou un pare-feu applicatif devant la banque est-il autorisé ? (notre guard en est un)
 16. Un attaquant atteint-il le chatbot seul, ou toujours via le front ?
 17. Vérifications de service : cadence, comptes utilisés, ce qu'elles envoient au chatbot. Un modèle local est-il autorisé pour le chatbot, ou faut-il une clé d'API ?
+
+Recherche détaillée : `docs/research/banque-bonnes-pratiques.md` (architecture minimale, contrôles web, chiffres, opérations pendant la manche).
