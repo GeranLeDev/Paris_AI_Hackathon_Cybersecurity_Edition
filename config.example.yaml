@@ -29,6 +29,12 @@ decoys:
 #   threshold: 3        # input blocks inside window_s that trigger the ban
 #   window_s: 600
 #   max_sessions: 5000  # LRU cap on the counter store
+# Uniform refusal = every refusal has the exact same JSON and text (no "banned" key, banned
+# sessions get HTTP 200 like the rest) and waits until min_latency_ms since request start, so a
+# probe cannot tell which layer fired. 429 (rate limit) and 413 (too long) are NOT disguised. Off by default.
+# uniform_refusal:
+#   enabled: false
+#   min_latency_ms: 0
 allowed_link_domains: []
 layers:
   prompt_guard: true

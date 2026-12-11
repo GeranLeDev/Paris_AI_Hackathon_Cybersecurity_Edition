@@ -103,6 +103,18 @@ class Strikes(BaseModel):
         return self
 
 
+class UniformRefusal(BaseModel):
+    """Every refusal looks and (optionally) takes the same, so a probe cannot tell which layer fired. Off: unchanged."""
+    enabled: bool = False
+    min_latency_ms: float = 0   # refused responses wait until this much time passed since request start
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.enabled and not 0 <= self.min_latency_ms <= 60_000:
+            raise ValueError("uniform_refusal.min_latency_ms must be between 0 and 60000")
+        return self
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -114,6 +126,7 @@ class Config(BaseModel):
     secrets: list[str] = []
     decoys: Decoys = Decoys()
     strikes: Strikes = Strikes()
+    uniform_refusal: UniformRefusal = UniformRefusal()
     allowed_link_domains: list[str] = []
     layers: Layers = Layers()
     prompt_guard_model: str = "meta-llama/Llama-Prompt-Guard-2-86M"

@@ -96,6 +96,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
     strikes = StrikeCounter(cfg.strikes.threshold, cfg.strikes.window_s, cfg.strikes.max_sessions, clock) \
         if cfg.strikes.enabled else None
 
+    uni = cfg.uniform_refusal
     oj = cfg.output_judge
     judge_hint = oj.hint
     if oj.backend == "ollama":  # local model only: never send secret values to a third party
@@ -141,7 +142,11 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                     strikes.reset(sban)
                     extra["ban_applied"] = True
             payload = {"reply": cfg.refusal_message, "blocked": True}
-            if is_ban:
+            if uni.enabled:  # same shape for every layer; the real reason stays in the log only
+                wait = uni.min_latency_ms / 1000 - (time.perf_counter() - t0)
+                if wait > 0:
+                    await anyio.sleep(wait)  # never blocks the event loop
+            elif is_ban:
                 payload["banned"] = True
             return await finish(200, payload, **extra)
 

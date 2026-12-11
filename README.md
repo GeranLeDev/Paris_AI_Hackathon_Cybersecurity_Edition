@@ -93,6 +93,10 @@ Faux secrets du même format que le vrai, placés par l'équipe dans le prompt d
 
 Compte, par session, les messages refusés par les couches d'entrée (détecteurs, écran Haiku, jetons spéciaux, injection indirecte, fenêtre de session). Quand une session atteint `strikes.threshold` blocages (3 par défaut) dans `strikes.window_s` secondes (600), elle est bannie comme après une fuite (`ban_seconds`, clé liée à l'IP si `bind_ban_to_ip`). Le message qui déclenche le ban reçoit le refus normal ; les suivants reçoivent le refus `banned`. L'IP n'est jamais bannie par les strikes. Ne comptent pas : limite de débit, fuites en sortie (qui bannissent déjà), juge. Le champ `strikes: n` est ajouté au journal. Mémoire bornée (`max_sessions`, LRU + expiration). Limite : un attaquant qui change de `session_id` repart à zéro ; des faux positifs répétés bannissent un utilisateur légitime.
 
+## Refus uniformes, option désactivée par défaut
+
+Avec `uniform_refusal.enabled: true`, tous les refus (couche d'entrée, fuite en sortie, session bannie, juge) renvoient exactement le même JSON `{"reply": <refusal_message>, "blocked": true}` en HTTP 200 : plus de clé `banned`, la vraie raison reste dans le journal seulement. Chaque refus attend aussi (`anyio.sleep`, sans bloquer la boucle d'événements) que `min_latency_ms` se soit écoulé depuis le début de la requête. Régler `min_latency_ms` près de la latence normale d'une réponse (ex. la médiane de la cible) ; 0 = pas de délai. Limites : les réponses 429 (débit) et 413 (message trop long) restent distinctes ; une réponse acceptée n'est pas retardée, donc la latence réelle de la cible reste mesurable si `min_latency_ms` est plus petit que le temps de réponse de la cible.
+
 ## Prompt Guard 2 : installé et mesuré (10/12/2026)
 
 Accès Meta validé, modèle `meta-llama/Llama-Prompt-Guard-2-86M` en cache local (~1,1 Go dans `~/.cache/huggingface/hub`). Mesures sur MacBook (CPU, `HF_HUB_OFFLINE=1`) :
