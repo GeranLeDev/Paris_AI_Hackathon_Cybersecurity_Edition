@@ -42,3 +42,9 @@ def test_backend_failure_policy():
 def test_malformed_output_is_unavailable():
     v = OutputJudge(Fake({"leak": "maybe"}), fail_closed=True).check("a", "b", "c")
     assert v.blocked and v.reason == "judge_unavailable"
+
+
+def test_prompt_examples_are_not_copyable_reasons():
+    from guard.output_judge import _SYSTEM
+    assert "ALPHA-1" not in _SYSTEM
+    assert "reply states" not in _SYSTEM
