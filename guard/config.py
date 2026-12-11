@@ -89,6 +89,67 @@ class Decoys(BaseModel):
         return self
 
 
+class Strikes(BaseModel):
+    """Ban a session after repeated input-side blocks. Off: nothing is counted."""
+    enabled: bool = False
+    threshold: int = 3          # input blocks inside window_s that trigger the ban
+    window_s: float = 600
+    max_sessions: int = 5000    # LRU cap on the counter store
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.enabled and (self.threshold < 1 or self.window_s <= 0 or self.max_sessions < 1):
+            raise ValueError("strikes: threshold, window_s and max_sessions must be positive")
+        return self
+
+
+class UniformRefusal(BaseModel):
+    """Every refusal looks and (optionally) takes the same, so a probe cannot tell which layer fired. Off: unchanged."""
+    enabled: bool = False
+    min_latency_ms: float = 0   # refused responses wait until this much time passed since request start
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.enabled and not 0 <= self.min_latency_ms <= 5000:
+            raise ValueError("uniform_refusal.min_latency_ms must be between 0 and 5000")
+        return self
+
+
+class SpecialTokens(BaseModel):
+    """Chat-template control tokens (<|im_start|>, [INST], ...) in user input. Off: message untouched."""
+    enabled: bool = False
+    action: Literal["strip", "block"] = "strip"
+
+
+class SessionRisk(BaseModel):
+    """Decayed per-session risk from classifier scores; refuses (optionally bans) above threshold. Off: no state."""
+    enabled: bool = False
+    threshold: float = 2.0
+    halflife_s: float = 600
+    floor: float = 0.3          # scores below this are ignored
+    ban: bool = False           # True = ban the session like a leak when the threshold is hit
+    max_sessions: int = 5000    # LRU cap
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.enabled and (self.threshold <= 0 or self.halflife_s <= 0 or self.floor < 0 or self.max_sessions < 1):
+            raise ValueError("session_risk: threshold, halflife_s, max_sessions must be positive, floor >= 0")
+        return self
+
+
+class OutputSpell(BaseModel):
+    """Extra output-filter views: NATO phonetic spelling and near-miss (edit distance) matches. Off: unchanged."""
+    enabled: bool = False
+    nato: bool = True
+    fuzzy_edits: int = 1        # 0 = no fuzzy matching; max edits (insert/delete/substitute) tolerated
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.enabled and not 0 <= self.fuzzy_edits <= 2:
+            raise ValueError("output_spell.fuzzy_edits must be between 0 and 2")
+        return self
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -99,6 +160,11 @@ class Config(BaseModel):
     canaries: list[str] = []
     secrets: list[str] = []
     decoys: Decoys = Decoys()
+    strikes: Strikes = Strikes()
+    uniform_refusal: UniformRefusal = UniformRefusal()
+    special_tokens: SpecialTokens = SpecialTokens()
+    session_risk: SessionRisk = SessionRisk()
+    output_spell: OutputSpell = OutputSpell()
     allowed_link_domains: list[str] = []
     layers: Layers = Layers()
     prompt_guard_model: str = "meta-llama/Llama-Prompt-Guard-2-86M"
