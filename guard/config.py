@@ -95,6 +95,14 @@ class Decoys(BaseModel):
     enabled: bool = False
     values: list[str] = []     # same format as the real secret; each needs >= 8 alphanumeric chars
     ban: bool = True           # False = refuse and log the hit only (measure before banning)
+    # "refuse" = a reply carrying a decoy is refused (default). "pass" = it is SERVED (the attacker believes
+    # he won) and the session is marked: until marked_seconds expire it gets the stricter input threshold,
+    # the output judge on every reply, and a ban at its next refusal. Real canaries/secrets stay refused.
+    # Only use "pass" once the organizers confirm a decoy in a reply does not count as a leak.
+    action: Literal["refuse", "pass"] = "refuse"
+    marked_seconds: float = 3600
+    marked_threshold_factor: float = Field(0.5, gt=0, le=1)
+    marked_ban_on_block: bool = True
 
     @model_validator(mode="after")
     def _check_values(self):
@@ -226,6 +234,9 @@ class Config(BaseModel):
     output_partial: OutputPartial = OutputPartial()
     key_formats: KeyFormats = KeyFormats()
     session_guard: SessionGuardSpec = SessionGuardSpec()
+    # Ollama used by the output judge and the input review: a teammate's machine can serve a bigger model
+    # (reach it through an SSH tunnel, never an open port on the venue Wi-Fi: Ollama has no authentication)
+    ollama_url: str = "http://127.0.0.1:11434"
     input_review: InputReviewSpec = InputReviewSpec()
     max_concurrent_inference: int = Field(4, ge=1)   # classifier/translator calls running at once (CPU DoS guard)
     allowed_link_domains: list[str] = []

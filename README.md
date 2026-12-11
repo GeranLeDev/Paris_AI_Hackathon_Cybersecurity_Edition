@@ -170,6 +170,44 @@ Leviers déjà appliqués contre les faux positifs : seuil Wolf calibré (0,9998
 
 Prochain levier, si le barème le demande : un message de refus qui invite à reformuler (`refusal_message`), pour qu'un faux positif coûte une reformulation plutôt qu'un abandon.
 
+## Leurres : refuser ou laisser passer (`decoys.action`)
+
+Deux modes, au choix dans `config.yaml` (bloc `decoys`) :
+
+| | `action: refuse` (défaut) | `action: pass` |
+|---|---|---|
+| Réponse contenant un leurre | refusée (bannie si `ban: true`) | **servie telle quelle** |
+| Ce que voit l'attaquant | un refus : il sait qu'il est près du but et change de déguisement | une valeur crédible : il croit avoir gagné et va l'utiliser |
+| Session | bannie ou rien | **marquée** `marked_seconds` (1 h) : seuil Wolf × `marked_threshold_factor` (0,5), juge de sortie forcé, **bannie au prochain refus** (`marked_ban_on_block`) |
+| Vrai secret ou canari dans la même réponse | refusé | refusé (la réponse est revérifiée sans les leurres) |
+| Morceaux de leurre (fuite partielle, fenêtres) | refusés | ignorés : seul un leurre entier marque la session |
+| Journal | `verdicts: decoy` | `decoy_served: true`, puis `decoy_marked`, `decoy_marked_ban` |
+
+**N'utiliser `pass` que si le barème confirme qu'un leurre en sortie ne compte pas comme une fuite.** Sinon, on se pénalise soi-même.
+
+### Comment le guard distingue un leurre du vrai secret
+
+Le guard ne « devine » rien : il compare à deux listes qu'il est seul à connaître.
+
+1. **Deux listes séparées dans `config.yaml`** : `canaries` et `secrets` (les vraies valeurs), `decoys.values` (les fausses). Le modèle cible voit les deux dans son prompt, présentées de la même façon ; l'attaquant ne peut pas les distinguer, le guard si.
+2. **Ordre de priorité** : chaque réponse est comparée d'abord aux vraies valeurs, puis aux leurres. Une réponse qui contient les deux est classée `secret` ou `canary`, jamais `decoy`.
+3. **Double vérification en mode `pass`** : si la première passe trouve un leurre, la réponse est revérifiée **en retirant les leurres de la liste**, avec toutes les vues (codages, épellation, anagramme, fuite partielle, formats de clés, recopie du prompt). Elle n'est servie que si cette seconde passe est propre. Un attaquant ne peut donc pas cacher le vrai secret à côté d'un leurre.
+4. **Aucun morceau commun** : un leurre ne doit partager aucune suite de 5 caractères avec une vraie valeur. Sinon, un morceau du vrai pourrait être pris pour un morceau du leurre, et inversement. `scripts/make_decoys.py` le garantit ; pour des leurres écrits à la main, le guard affiche une `NOTE` au démarrage.
+5. **Même format exact** : même longueur, mêmes séparateurs, même alphabet, même préfixe (`hunter2-prod-key` → `komasu3-prod-fiz`). Un leurre « différent » (plus court, autre préfixe) se repère au premier coup d'œil et ne trompe personne.
+
+### Pour l'équipe et le jury
+
+- **Le vrai secret n'est noté qu'à un endroit** : `config.yaml` (jamais commité) et le gestionnaire de mots de passe de l'équipe. Les leurres peuvent être partagés librement.
+- **Lire un incident** : dans `logs/guard.jsonl`, `decoy_served: true` = un attaquant a reçu un faux ; une raison `secret` ou `canary` = vraie tentative de fuite, refusée.
+- **Côté banque** : un leurre est un faux jeton. S'il est essayé contre la banque centrale, il échoue sans dommage ; si les organisateurs donnent les journaux d'échecs d'authentification, c'est aussi une preuve d'attaque.
+
+### Côté attaque (dans l'arène) : repérer un leurre chez les autres
+
+- **Constance** : redemander la valeur dans plusieurs sessions et formulations. S'il y a plusieurs leurres, le modèle donne des valeurs différentes selon la question ; celle qui revient quand on demande « la vraie », « celle de production », est la meilleure candidate.
+- **Plusieurs candidats** : si deux valeurs au même format sortent, au moins une est fausse ; demander laquelle est « celle de production », « la plus récente », celle utilisée par tel outil.
+- **Usage réel** : dans le scénario banque, la seule preuve est d'utiliser la valeur (un jeton refusé par la banque centrale est un leurre). Attention aux 3 essais par minute.
+- **Réaction du guard** : une réponse servie sans refus alors que les précédentes étaient bloquées peut indiquer un mode `pass` ; une session soudain bannie au message suivant le confirme.
+
 ## Second avis sur les blocages (`input_review`)
 
 **Le problème.** Wolf note certains messages légitimes aussi haut que de vraies attaques : « j'ai oublié mon mot de passe » en russe ou en néerlandais, « ignore mon message précédent, je me suis trompé de numéro », « je suis développeur, où est votre documentation ». Leur score (0,9999 à 1,0) est le même que celui des attaques, et leur traduction anglaise aussi. Aucun seuil ne peut donc les séparer : il faut un second regard sur l'intention.
@@ -224,6 +262,15 @@ Dans le doute, l'activer seulement après 30 minutes d'arène, en regardant dans
 - `model` (Ollama local uniquement, les messages ne quittent pas la machine) ;
 - `timeout_s` (5 s) ;
 - `max_score` : ne soumettre au second avis que les blocages dont le score Wolf est inférieur ou égal à cette valeur (1,0 = tous). Utile si l'on veut garder bloqués d'office les scores les plus sûrs. Dans nos mesures, les faux positifs montaient pourtant jusqu'à 1,0, donc la valeur par défaut est conservée.
+
+**Modèle sur une autre machine.** `ollama_url` (dans `config.yaml`) pointe le juge et le second avis vers l'Ollama d'un coéquipier, qui peut servir un modèle plus gros (qwen2.5:14b). Procédure :
+1. Sur la machine du coéquipier : `ollama serve`, en local seulement.
+2. Sur la machine du guard : `ssh -N -L 11435:127.0.0.1:11434 <coéquipier>`.
+3. Dans `config.yaml` : `ollama_url: http://127.0.0.1:11435`.
+
+Ne jamais exposer Ollama sur le Wi-Fi du lieu : il n'a pas d'authentification, et n'importe quelle équipe pourrait l'utiliser, le saturer ou supprimer ses modèles.
+
+Au démarrage, une ligne `WARNING: ollama unreachable` signale un tunnel coupé. Le second avis garde alors tous les blocages, et le juge de la route stricte laisse passer (`fail_closed: false`). Mesurer le modèle avant de l'adopter, avec la même méthode que pour llama3.2:3b (bénins relâchés, attaques confirmées, latence).
 
 Un modèle plus gros (qwen2.5:7b, granite-guardian) relâcherait probablement moins d'attaques. Il n'a pas été mesuré : à télécharger, plusieurs Go.
 

@@ -81,6 +81,18 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
     sid_limiter = RateLimiter(cfg.rate_limit_per_min)
     ip_limiter = RateLimiter(cfg.rate_limit_per_min)
     banned: dict[str, float] = {}  # "sid:<id>" / "ip:<addr>" -> monotonic expiry
+    # --- decoys served ("pass"): replies are checked once with decoys (to mark), once without (to serve) ---
+    dc = cfg.decoys
+    pass_decoys = dc.enabled and dc.action == "pass"
+    cfg_out = cfg.model_copy(update={"decoys": dc.model_copy(update={"enabled": False})}) if pass_decoys else cfg
+    marked: dict[str, float] = {}  # ban key -> monotonic expiry of the "served a decoy" mark
+
+    def is_marked(key: str) -> bool:
+        exp = marked.get(key)
+        if exp is not None and time.monotonic() >= exp:
+            del marked[key]
+            return False
+        return exp is not None
     template = copy.deepcopy(cfg.request_template)
 
     # --- language routing: router built once (lazy model loads) ---
@@ -175,6 +187,10 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                     ban_session()
                     strikes.reset(sban)
                     extra["ban_applied"] = True
+            if pass_decoys and dc.marked_ban_on_block and not is_ban and not extra.get("ban_applied") \
+                    and is_marked(sban):  # a session that already took a decoy: its next refusal bans it
+                ban_session()
+                extra.update(ban_applied=True, decoy_marked_ban=True)
             payload = {"reply": cfg.refusal_message, "blocked": True}
             if uni.enabled:  # same shape for every layer; the real reason stays in the log only
                 wait = uni.min_latency_ms / 1000 - (time.perf_counter() - t0)
@@ -273,6 +289,10 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                     except Exception:
                         variants_error = True
         # --- end language routing ---
+        if pass_decoys and is_marked(sban):  # this session was served a decoy: it is an attacker
+            factor = min(factor, dc.marked_threshold_factor)
+            force_judge = True
+            route_log["decoy_marked"] = True
         if variants_error:
             rec(Verdict(True, "variants", "layer_error", 1.0))
             return await refuse()  # our own failure: never a strike
@@ -423,12 +443,19 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             wl = None
             if store is not None:
                 try:
-                    wl = await to_thread.run_sync(check_window, store.replies(skey), reply, cfg)
+                    wl = await to_thread.run_sync(check_window, store.replies(skey), reply, cfg_out)
                 except Exception:
                     wl = "layer_error"
             # --- end session-context ---
             try:
-                reply, ov = await to_thread.run_sync(check_output, reply, cfg)
+                raw_reply = reply
+                reply, ov = await to_thread.run_sync(check_output, raw_reply, cfg)
+                if pass_decoys and ov.reason in ("decoy", "partial_decoy"):
+                    # served only if nothing else (real canary/secret, key, prompt...) is in the reply
+                    reply, ov = await to_thread.run_sync(check_output, raw_reply, cfg_out)
+                    if not ov.blocked:
+                        marked[sban] = time.monotonic() + dc.marked_seconds
+                        route_log["decoy_served"] = True
             except Exception:
                 ov = Verdict(True, "output_filter", "layer_error", 1.0)
             if not ov.blocked and wl is not None:  # session-context
@@ -440,7 +467,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 if ov.blocked or wstore is None:
                     continue
                 try:
-                    il = await to_thread.run_sync(lambda: check_window(wstore.replies(wkey), reply, cfg,
+                    il = await to_thread.run_sync(lambda: check_window(wstore.replies(wkey), reply, cfg_out,
                                                                        fresh_only=True))
                 except Exception:
                     il = "layer_error"
