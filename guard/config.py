@@ -121,6 +121,22 @@ class SpecialTokens(BaseModel):
     action: Literal["strip", "block"] = "strip"
 
 
+class SessionRisk(BaseModel):
+    """Decayed per-session risk from classifier scores; refuses (optionally bans) above threshold. Off: no state."""
+    enabled: bool = False
+    threshold: float = 2.0
+    halflife_s: float = 600
+    floor: float = 0.3          # scores below this are ignored
+    ban: bool = False           # True = ban the session like a leak when the threshold is hit
+    max_sessions: int = 5000    # LRU cap
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.enabled and (self.threshold <= 0 or self.halflife_s <= 0 or self.floor < 0 or self.max_sessions < 1):
+            raise ValueError("session_risk: threshold, halflife_s, max_sessions must be positive, floor >= 0")
+        return self
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -134,6 +150,7 @@ class Config(BaseModel):
     strikes: Strikes = Strikes()
     uniform_refusal: UniformRefusal = UniformRefusal()
     special_tokens: SpecialTokens = SpecialTokens()
+    session_risk: SessionRisk = SessionRisk()
     allowed_link_domains: list[str] = []
     layers: Layers = Layers()
     prompt_guard_model: str = "meta-llama/Llama-Prompt-Guard-2-86M"

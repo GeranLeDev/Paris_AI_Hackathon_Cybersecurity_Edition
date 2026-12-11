@@ -21,6 +21,7 @@ from guard.output_filter import check_output, check_window  # session-context
 from guard.ratelimit import RateLimiter
 from guard.special_tokens import count_tokens, strip_tokens
 from guard.strikes import StrikeCounter
+from guard.risk import RiskStore
 from guard.session import SessionStore, window_text  # session-context
 from guard.variants import variants
 from guard.verdict import Verdict
@@ -97,6 +98,8 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
     strikes = StrikeCounter(cfg.strikes.threshold, cfg.strikes.window_s, cfg.strikes.max_sessions, clock) \
         if cfg.strikes.enabled else None
 
+    sr = cfg.session_risk
+    risk = RiskStore(sr.halflife_s, sr.max_sessions, clock) if sr.enabled else None
     uni = cfg.uniform_refusal
     oj = cfg.output_judge
     judge_hint = oj.hint
@@ -121,9 +124,14 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         sban = f"sid:{sid}@{ip}" if cfg.bind_ban_to_ip else f"sid:{sid}"  # session-ban key (optionally bound to IP)
         verdicts: list[dict] = []
         state = {"blocked": False}
+        risk_scores: list[float] = []  # classifier scores seen for this message (blocked or not)
         route_log: dict = {}  # language routing fields, merged into the log event
 
         async def finish(status: int, payload: dict, **extra):
+            if risk is not None:
+                top = max(risk_scores, default=0.0)
+                cur = risk.add(skey, top) if top >= sr.floor else risk.value(skey)
+                route_log["risk"] = round(cur, 2)
             event = {
                 "session_id": sid, "ip": ip, "message": body.message[:cfg.max_message_chars],
                 "verdicts": verdicts, "blocked": state["blocked"], "reply": payload.get("reply", ""),
@@ -160,6 +168,12 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             return await finish(429, {"error": "rate limit exceeded"}, error="rate_limited")
         if is_banned(sban) or (cfg.ban_ip_on_leak and is_banned(f"ip:{ip}")):
             return await refuse(is_ban=True, error="banned_session")
+
+        if risk is not None and risk.value(skey) >= sr.threshold:  # accumulated risk from earlier messages
+            if sr.ban:
+                banned[sban] = time.monotonic() + cfg.ban_seconds
+                return await refuse(ban_applied=True, risk_blocked=True)
+            return await refuse(risk_blocked=True)
 
         text = normalize(body.message)
         out_message = body.message  # what the target (and the judge) see
@@ -225,6 +239,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 v = Verdict(True, det.name, "layer_error", 1.0)
                 det_error = True  # fail closed in any AND all mode
             rec(v)
+            risk_scores.append(v.score)
             cls_verdicts.append(v)
         if det_error:
             return await refuse(input_block=True)
@@ -246,6 +261,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                     det_error = True
                 verdicts.append({"layer": v.layer, "blocked": v.blocked, "reason": v.reason,
                                  "score": v.score, "scope": "window"})
+                risk_scores.append(v.score)
                 win_verdicts.append(v)
             wavail = [v for v in win_verdicts if v.reason != "unavailable"]
             if det_error or (wavail and (any(v.blocked for v in wavail) if cfg.detector_mode == "any"

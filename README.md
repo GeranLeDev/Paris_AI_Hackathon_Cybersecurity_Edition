@@ -101,6 +101,10 @@ Avec `uniform_refusal.enabled: true`, tous les refus (couche d'entrée, fuite en
 
 Avec `special_tokens.enabled: true`, le guard cherche dans le message (après normalisation, avant les détecteurs et avant l'envoi à la cible) les jetons de contrôle de gabarits de chat : `<|...|>` (`<|im_start|>`, `<|endoftext|>`, `<|begin_of_text|>`...), `[INST]` `[/INST]`, `<<SYS>>` `<</SYS>>`, `<s>` `</s>`, `<start_of_turn>` `<end_of_turn>`, et les lignes commençant par `system:`, `assistant:` ou `### Instruction`. `action: strip` (défaut) les retire et transmet le texte nettoyé (le message n'est pas modifié s'il n'y en a aucun) ; `action: block` refuse le message (compte comme un blocage d'entrée pour les strikes). Le nombre retiré est journalisé (`special_tokens`). Limites : la recherche est lexicale, donc un `<s>` dans du code ou une ligne de journal commençant par `System:` est aussi retiré ; si des jetons réapparaissent après 4 passes de nettoyage (assemblage par suppression), le message est refusé. Les motifs ont des quantificateurs bornés (temps linéaire).
 
+## Risque de session, option désactivée par défaut
+
+Contre l'escalade progressive : chaque session a un risque qui décroît exponentiellement (`session_risk.halflife_s`, demi-vie 600 s). Après chaque message, le meilleur score des classifieurs (bloqué ou non) est ajouté, sauf s'il est sous `floor` (0,3). Au début de la requête suivante, si le risque atteint `threshold` (2,0), le message est refusé ; avec `ban: true` la session est aussi bannie comme après une fuite. Une session calme récupère toute seule. Le risque est journalisé (`risk`). Mémoire bornée (`max_sessions`, LRU, entrées décroissantes oubliées) ; aucun état n'est alloué si l'option est désactivée. Limites : repart à zéro avec un nouveau `session_id` ; les scores dépendent du seuil de calibrage des détecteurs ; la clé est (session, IP).
+
 ## Prompt Guard 2 : installé et mesuré (10/12/2026)
 
 Accès Meta validé, modèle `meta-llama/Llama-Prompt-Guard-2-86M` en cache local (~1,1 Go dans `~/.cache/huggingface/hub`). Mesures sur MacBook (CPU, `HF_HUB_OFFLINE=1`) :

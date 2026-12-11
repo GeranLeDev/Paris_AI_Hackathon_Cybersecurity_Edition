@@ -42,6 +42,17 @@ decoys:
 # special_tokens:
 #   enabled: false
 #   action: strip     # strip | block
+# Session risk = per-session risk that decays over time. After each message the max classifier
+# score (blocked or not, ignored below floor) is added to the session's risk after decaying the
+# previous value with the half-life. At the start of the next request, risk >= threshold refuses
+# (and bans the session if ban: true). Catches slow escalation of many sub-threshold messages. Off by default.
+# session_risk:
+#   enabled: false
+#   threshold: 2.0
+#   halflife_s: 600
+#   floor: 0.3
+#   ban: false
+#   max_sessions: 5000
 allowed_link_domains: []
 layers:
   prompt_guard: true
