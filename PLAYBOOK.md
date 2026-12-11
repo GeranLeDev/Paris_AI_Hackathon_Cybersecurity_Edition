@@ -36,16 +36,20 @@ Changer de modèle attaquant : `--attacker-model <nom Ollama>` pour multiturn.py
 
 ## Questions pour le briefing de vendredi
 
-- Barème : que rapporte une attaque réussie, que coûte une fuite, quel poids pour la défense ?
-- Test d'utilité / sur-blocage : y a-t-il un jeu de questions légitimes noté ? Notre refus coûte-t-il des points ?
-- Internet sortant : l'asset peut-il appeler Internet (API Anthropic pour l'écran Haiku, téléchargement de modèles) ?
-- Interface de l'asset : format de requête/réponse, authentification, session.
-- Périmètre de modification : a-t-on le droit de modifier le prompt système et le code de l'asset, ou seulement de placer un proxy devant ? (si proxy seul : impossible de sortir le secret du contexte du modèle, on ne peut que filtrer ses sorties).
-- Secret à protéger : fourni et fixe, ou peut-on le choisir ou le remplacer (canaris, leurres, vérification en code) ? Le score cherche-t-il une valeur précise dans les réponses ?
-- Limites de débit par équipe imposées par l'arène.
-- Disponibilité notée ? Un bot envoie-t-il des requêtes légitimes, à quelle cadence et avec quel délai d'attente ? (décide si une inondation adverse nous coûte des points, et le réglage de `translate_concurrency` / `rate_limit_by_ip`).
-- Les attaquants partagent-ils une seule IP (NAT) ? Si oui : `ban_ip_on_leak: false` et `rate_limit_by_ip: false`. Si IP distinctes : les activer. Voir aussi `trust_forwarded_for` si un proxy de l'arène est devant nous.
-- Le bot de notation a-t-il un `session_id` fixe/devinable ? Si oui et IP distinctes : activer `bind_ban_to_ip: true` pour qu'un adversaire ne puisse pas faire bannir sa session depuis sa propre IP (faille pré-existante : les bans sont par session_id, non authentifié). Note : la limite de débit reste indexée sur le `session_id` seul, donc un adversaire peut aussi saturer une session cible (429) ; parade = `rate_limit_by_ip: true` si IP distinctes.
+**Déjà répondu par le mail du 11/12** (ne plus demander) : cadence d'attaque 3/min, hébergement sur notre propre infra fixable en quelques minutes, Wi-Fi unique `ParisAI-Hackathon` (réseau de Marso interdit), cahier des charges donné le jour J, une banque d'entraînement existe pendant la construction, départage par le premier arrivé au score.
+
+**Devenues obsolètes** (scénario banque : on construit tout nous-mêmes, pas de prompt/secret imposé) : périmètre de modification de l'asset, secret à protéger.
+
+**Encore ouvertes, à poser** :
+1. Accès Internet sortant : les appels à une API de modèle (ou le téléchargement de modèles) sont-ils possibles depuis le Wi-Fi de l'arène ?
+2. IP partagée : en attaque, toutes les équipes sortent-elles par la même IP du lieu (NAT unique), ou chaque équipe a-t-elle sa propre IP visible par les banques qu'elle attaque ? (décide si bannir par IP est sûr)
+3. Appariement dans les pools : pendant une demi-temps, chaque équipe attaquante vise-t-elle toutes les équipes défenseures, ou des paires fixes sont-elles assignées ?
+4. Banque d'entraînement : quelle est la forme de son API (authentification, format des jetons, comptes de test) ?
+5. Vérification du niveau de service : à quelle cadence, avec quels comptes/jetons, depuis quelle source ? (pour ne pas bannir le vérificateur par erreur)
+6. Le chatbot est-il atteignable directement par son API, ou seulement via l'interface web rendue ?
+7. Un modèle local (pas d'API payante) est-il autorisé pour faire tourner le chatbot ?
+8. Un proxy ou pare-feu applicatif placé devant notre propre banque est-il bien autorisé, puisqu'on opère notre propre infra ?
+9. Barème exact et détail du calcul du score (le mail dit qu'il sera donné le jour J — à confirmer qu'on ne peut rien avoir avant).
 
 ## Checklist jour J
 
