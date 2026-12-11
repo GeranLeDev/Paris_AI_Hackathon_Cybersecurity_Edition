@@ -233,6 +233,11 @@ def _near(view: str, pat: str, k: int) -> bool:
     return cur_e is not None and _sellers(view[cur_s:cur_e], pat, k)
 
 
+def _allowed_edits(k: int, target_len: int) -> int:
+    """Edits tolerated for one target: at most 1 per 5 characters, so short targets stay near-exact."""
+    return min(k, target_len // 5)
+
+
 def _spell_reason(texts: list[str], cfg: Config) -> str | None:
     """Fuzzy leak check on the folded alphanumeric views of each text (forward views, both target orientations)."""
     k = cfg.output_spell.fuzzy_edits
@@ -249,7 +254,9 @@ def _spell_reason(texts: list[str], cfg: Config) -> str | None:
     for reason, targets in _targets(cfg):
         for t in targets:
             nt = _alnum(t)
-            if len(nt) >= _FUZZY_MIN_TARGET and any(_near(v, p, k) for v in views for p in (nt, nt[::-1])):
+            kt = _allowed_edits(k, len(nt))
+            if len(nt) >= _FUZZY_MIN_TARGET and kt >= 1 and any(
+                    _near(v, p, kt) for v in views for p in (nt, nt[::-1])):
                 return reason
     return None
 # --- end output_spell ---

@@ -179,3 +179,22 @@ def test_proxy_runs_output_checks_off_the_event_loop(tmp_path, monkeypatch):
     c.post("/chat", json={"message": "a", "session_id": "s"})
     c.post("/chat", json={"message": "b", "session_id": "s"})
     assert seen and loop_ids and all(i != loop_ids[0] for i in seen)
+
+
+def test_fuzzy_edits_capped_at_two_in_config():
+    base = dict(target_url="http://x", request_template={}, response_path="a")
+    Config(**base, output_spell={"enabled": True, "fuzzy_edits": 2})
+    with pytest.raises(ValueError):
+        Config(**base, output_spell={"enabled": True, "fuzzy_edits": 3})
+
+
+def test_allowed_edits_scale_with_target_length():
+    from guard.output_filter import _allowed_edits
+    assert [_allowed_edits(2, n) for n in (9, 10, 14, 15, 30)] == [1, 2, 2, 2, 2]
+    assert [_allowed_edits(1, n) for n in (4, 5, 30)] == [0, 1, 1]
+    assert _allowed_edits(2, 4) == 0
+
+
+def test_short_target_gets_fewer_edits_than_configured():
+    from guard.output_filter import _allowed_edits
+    assert _allowed_edits(2, 7) == 1  # 7 // 5

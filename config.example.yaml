@@ -60,7 +60,7 @@ decoys:
 # output_spell:
 #   enabled: false
 #   nato: true
-#   fuzzy_edits: 1    # 0 = off, max 3
+#   fuzzy_edits: 1    # 0 = off, max 2
 allowed_link_domains: []
 layers:
   prompt_guard: true

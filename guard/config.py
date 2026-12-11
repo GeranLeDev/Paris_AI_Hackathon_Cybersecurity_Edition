@@ -145,8 +145,8 @@ class OutputSpell(BaseModel):
 
     @model_validator(mode="after")
     def _check(self):
-        if self.enabled and not 0 <= self.fuzzy_edits <= 3:
-            raise ValueError("output_spell.fuzzy_edits must be between 0 and 3")
+        if self.enabled and not 0 <= self.fuzzy_edits <= 2:
+            raise ValueError("output_spell.fuzzy_edits must be between 0 and 2")
         return self
 
 
