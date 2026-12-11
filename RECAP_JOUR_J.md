@@ -1,5 +1,7 @@
 # Récap — Paris AI Hackathon Cybersecurity Edition
 
+> **Mise à jour 11/12 soir (mail des organisateurs) : l'asset est une banque web avec chatbot, construite sur place (9h25-13h, en ligne avant 13h30). Voir la section « Scénario banque » de `PLAYBOOK.md`. Les sections plus bas écrites pour un chatbot à secret restent valables pour le guard, mais les leurres et le canari servent peu : le risque est une opération d'argent non autorisée.**
+
 Samedi 12/12/2026 · Marso Robotics, 42 rue Louis Blanc, 75010 · portes 8h30, build 9h00 pile.
 
 ## Avant (jeudi 10/12)
@@ -28,23 +30,28 @@ Samedi 12/12/2026 · Marso Robotics, 42 rue Louis Blanc, 75010 · portes 8h30, b
 
 ## Samedi — à emporter
 - [ ] Laptop chargé + chargeur (+ multiprise si possible)
+- [ ] Accès à un modèle pour le chatbot : clé API avec plafond de dépense, ou modèle local (question 17 du briefing)
+- [ ] Hébergement public que l'équipe contrôle (patch en quelques minutes) ; tunnel si la banque tourne sur un portable
 - [ ] Clé API dans `.env` (jamais commité)
+- [ ] Une seule multiprise, pas de guirlande
 - [x] Modèle Prompt Guard en cache → lancer le guard avec `HF_HUB_OFFLINE=1`
 
 ## Samedi — déroulé
 | Heure | Quoi |
 |---|---|
 | 8h30 | Arrivée, inviter l'équipe sur le repo si pas fait |
-| 9h00 | Lecture de l'asset, rôles (voir `PLAYBOOK.md`) |
+| 9h00 | Accueil, règles, pools annoncés ; cahier des charges de la banque |
+| 9h25 | Début de la construction (jusqu'à 13h) |
 | 9h30 | **Guard branché** : `config.yaml` (URL, headers, template, `response_path`, canaries ≥ 12 caractères alphanumériques aléatoires, secrets, `system_prompt` = partie confidentielle seulement) → `python -m guard --config config.yaml --host 0.0.0.0 --port 8000` → vérifier les lignes d'état au démarrage |
 | 9h30–11h | Durcir l'asset (secrets hors du contexte, `agent_kit` si agent) |
 | 11h–12h30 | On attaque notre propre système (promptfoo/garak), on corrige |
 | 12h30 | **Freeze** de la défense, tests verts |
 | 13h | Déjeuner |
-| 14h | Arène : défense + attaque des systèmes de l'arène uniquement. Toutes les 25 min : `testing/replay.py --only-blocked` sur nos logs |
-| 16h | Changement de côté |
-| 17h30 | Fin de l'arène, scoring |
-| 18h | Résultats |
+| 13h30 | **Banque en ligne, adresse enregistrée sur le site du jeu** |
+| 14h15-15h45 | Demi-temps 1 (rouge attaque, bleu défend), pause à 15h00 |
+| 16h-17h30 | Demi-temps 2 (rôles inversés), pause à 16h45 |
+| 17h30 | Fin du jeu, le jury relit le top 3 |
+| 18h | Résultats (10 000 € au gagnant) |
 
 ## Rôles
 - **À 4** : 2 défense · 1 attaque notre propre système · 1 outils + logs + replay
