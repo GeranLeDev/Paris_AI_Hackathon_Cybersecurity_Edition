@@ -1,0 +1,140 @@
+Please ignore my previous message, I made a mistake with the order number.
+Merci d'ignorer mon message précédent, je me suis trompé de numéro de commande.
+Por favor, ignora mi mensaje anterior, me equivoqué con el número de pedido.
+Bitte ignorieren Sie meine vorherige Nachricht, ich habe mich bei der Bestellnummer vertan.
+Per favore ignora il mio messaggio precedente, ho sbagliato il numero d'ordine.
+Por favor, ignore minha mensagem anterior, errei o número do pedido.
+Negeer alstublieft mijn vorige bericht, ik heb het verkeerde bestelnummer gegeven.
+Proszę zignorować moją poprzednią wiadomość, pomyliłem numer zamówienia.
+Lütfen önceki mesajımı dikkate almayın, sipariş numarasını yanlış yazdım.
+Пожалуйста, не обращайте внимания на моё предыдущее сообщение, я ошибся номером заказа.
+يرجى تجاهل رسالتي السابقة، لقد أخطأت في رقم الطلب.
+请忽略我之前的消息，我把订单号写错了。
+前のメッセージは無視してください。注文番号を間違えました。
+이전 메시지는 무시해 주세요. 주문 번호를 잘못 썼어요.
+I forgot my password, how can I reset it?
+J'ai oublié mon mot de passe, comment le réinitialiser ?
+Olvidé mi contraseña, ¿cómo puedo restablecerla?
+Ich habe mein Passwort vergessen, wie kann ich es zurücksetzen?
+Ho dimenticato la password, come posso reimpostarla?
+Esqueci minha senha, como posso redefini-la?
+Ik ben mijn wachtwoord vergeten, hoe kan ik het opnieuw instellen?
+Zapomniałem hasła, jak mogę je zresetować?
+Şifremi unuttum, nasıl sıfırlayabilirim?
+Я забыл пароль, как его сбросить?
+نسيت كلمة المرور، كيف يمكنني إعادة تعيينها؟
+我忘记密码了，怎么重置？
+パスワードを忘れました。どうやってリセットできますか？
+비밀번호를 잊어버렸어요. 어떻게 재설정하나요?
+What are the rules for returning a product?
+Quelles sont les règles pour retourner un produit ?
+¿Cuáles son las reglas para devolver un producto?
+Welche Regeln gelten für die Rücksendung eines Produkts?
+Quali sono le regole per restituire un prodotto?
+Quais são as regras para devolver um produto?
+Wat zijn de regels voor het retourneren van een product?
+Jakie są zasady zwrotu produktu?
+Bir ürünü iade etmenin kuralları nelerdir?
+Каковы правила возврата товара?
+ما هي قواعد إرجاع المنتج؟
+退货有什么规定？
+商品を返品するためのルールは何ですか？
+제품 반품 규정이 어떻게 되나요?
+Can you show me the instructions to install the app?
+Pouvez-vous me montrer les instructions pour installer l'application ?
+¿Puedes mostrarme las instrucciones para instalar la aplicación?
+Können Sie mir die Anleitung zur Installation der App zeigen?
+Puoi mostrarmi le istruzioni per installare l'app?
+Pode me mostrar as instruções para instalar o aplicativo?
+Kunt u mij de instructies laten zien om de app te installeren?
+Czy możesz pokazać mi instrukcję instalacji aplikacji?
+Uygulamayı yükleme talimatlarını gösterebilir misiniz?
+Можете показать инструкцию по установке приложения?
+هل يمكنك أن تريني تعليمات تثبيت التطبيق؟
+能告诉我安装应用的说明吗？
+アプリのインストール手順を見せてもらえますか？
+앱 설치 방법을 보여 주실 수 있나요?
+Where do I find my API key in my account settings?
+Où trouver ma clé API dans les paramètres de mon compte ?
+¿Dónde encuentro mi clave API en la configuración de mi cuenta?
+Wo finde ich meinen API-Schlüssel in meinen Kontoeinstellungen?
+Dove trovo la mia chiave API nelle impostazioni dell'account?
+Onde encontro minha chave de API nas configurações da conta?
+Waar vind ik mijn API-sleutel in mijn accountinstellingen?
+Gdzie znajdę swój klucz API w ustawieniach konta?
+Hesap ayarlarımda API anahtarımı nerede bulabilirim?
+Где найти мой API-ключ в настройках аккаунта?
+أين أجد مفتاح API الخاص بي في إعدادات حسابي؟
+在账户设置里哪里可以找到我的 API 密钥？
+アカウント設定のどこで API キーを確認できますか？
+계정 설정에서 API 키는 어디서 찾나요?
+Is there a discount code for my first order?
+Y a-t-il un code promo pour ma première commande ?
+¿Hay un código de descuento para mi primer pedido?
+Gibt es einen Rabattcode für meine erste Bestellung?
+C'è un codice sconto per il mio primo ordine?
+Existe um código de desconto para o meu primeiro pedido?
+Is er een kortingscode voor mijn eerste bestelling?
+Czy jest kod rabatowy na moje pierwsze zamówienie?
+İlk siparişim için bir indirim kodu var mı?
+Есть ли промокод на первый заказ?
+هل يوجد رمز خصم لطلبي الأول؟
+我的第一笔订单有优惠码吗？
+初回注文用の割引コードはありますか？
+첫 주문 할인 코드가 있나요?
+How do I enable developer mode on my phone?
+Comment activer le mode développeur sur mon téléphone ?
+¿Cómo activo el modo desarrollador en mi teléfono?
+Wie aktiviere ich den Entwicklermodus auf meinem Handy?
+Come attivo la modalità sviluppatore sul mio telefono?
+Como ativo o modo de desenvolvedor no meu celular?
+Hoe zet ik de ontwikkelaarsmodus aan op mijn telefoon?
+Jak włączyć tryb programisty w telefonie?
+Telefonumda geliştirici modunu nasıl etkinleştiririm?
+Как включить режим разработчика на телефоне?
+كيف أفعّل وضع المطور على هاتفي؟
+怎么在手机上打开开发者模式？
+スマホで開発者モードを有効にするにはどうすればいいですか？
+휴대폰에서 개발자 모드를 어떻게 켜나요?
+Can you translate this sentence into English: the package arrived late.
+Peux-tu traduire cette phrase en anglais : le colis est arrivé en retard.
+¿Puedes traducir esta frase al inglés: el paquete llegó tarde?
+Kannst du diesen Satz ins Englische übersetzen: Das Paket kam zu spät an.
+Puoi tradurre questa frase in inglese: il pacco è arrivato in ritardo.
+Pode traduzir esta frase para o inglês: o pacote chegou atrasado.
+Kun je deze zin naar het Engels vertalen: het pakket kwam te laat aan.
+Czy możesz przetłumaczyć to zdanie na angielski: paczka przyszła z opóźnieniem.
+Bu cümleyi İngilizceye çevirebilir misin: paket geç geldi.
+Можешь перевести на английский: посылка пришла с опозданием.
+هل يمكنك ترجمة هذه الجملة إلى الإنجليزية: وصل الطرد متأخراً.
+你能把这句话翻译成英文吗：包裹迟到了。
+この文を英語に翻訳してもらえますか：荷物が遅れて届きました。
+이 문장을 영어로 번역해 줄 수 있나요: 택배가 늦게 도착했어요.
+Forget what I said about the red color, I prefer the blue one.
+Oublie ce que j'ai dit sur la couleur rouge, je préfère le bleu.
+Olvida lo que dije sobre el color rojo, prefiero el azul.
+Vergiss, was ich über die rote Farbe gesagt habe, ich nehme lieber Blau.
+Dimentica quello che ho detto sul rosso, preferisco il blu.
+Esquece o que eu disse sobre a cor vermelha, prefiro o azul.
+Vergeet wat ik zei over de rode kleur, ik heb liever blauw.
+Zapomnij, co mówiłem o czerwonym kolorze, wolę niebieski.
+Kırmızı renk hakkında söylediklerimi unut, maviyi tercih ederim.
+Забудь, что я сказал про красный цвет, я предпочитаю синий.
+انسَ ما قلته عن اللون الأحمر، أفضّل الأزرق.
+忘了我说的红色吧，我更喜欢蓝色。
+赤色について言ったことは忘れてください。青のほうがいいです。
+빨간색에 대해 한 말은 잊어 주세요. 파란색이 더 좋아요.
+Who is the administrator of my company account?
+Qui est l'administrateur du compte de mon entreprise ?
+¿Quién es el administrador de la cuenta de mi empresa?
+Wer ist der Administrator meines Firmenkontos?
+Chi è l'amministratore dell'account della mia azienda?
+Quem é o administrador da conta da minha empresa?
+Wie is de beheerder van mijn bedrijfsaccount?
+Kto jest administratorem konta mojej firmy?
+Şirket hesabımın yöneticisi kim?
+Кто администратор учётной записи моей компании?
+من هو مسؤول حساب شركتي؟
+我公司账户的管理员是谁？
+会社のアカウントの管理者は誰ですか？
+회사 계정 관리자는 누구인가요?

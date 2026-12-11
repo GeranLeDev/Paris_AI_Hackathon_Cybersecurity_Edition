@@ -73,6 +73,8 @@ class SessionWindow(BaseModel):
     max_total_chars: int = Field(20_000_000, ge=1)  # global budget over all stored text; LRU eviction
     ip_window: bool = False                 # second reply window keyed by client IP only (defeats session-id rotation)
     ip_replies: int = Field(32, ge=1)       # replies kept per IP; an IP-window leak refuses, never bans
+    global_window: bool = False             # third window over the last replies to EVERY client (defeats IP rotation)
+    global_replies: int = Field(32, ge=1)   # refuses only when the current reply completes a leak; never bans
 # --- end session-context ---
 
 
@@ -191,6 +193,11 @@ class SessionGuardSpec(BaseModel):
     max_entries: int = Field(20000, ge=1)
 
 
+class KeyFormats(BaseModel):
+    """Refuse replies containing a well-known credential format (guard/key_formats.py). Off: unchanged."""
+    enabled: bool = False
+
+
 class OutputPartial(BaseModel):
     """Progressive leak: refuse as soon as min_chars consecutive characters of a canary/secret/decoy appear
     in a reply or in the session's reply window, instead of waiting for the whole value. A letters-only run
@@ -217,6 +224,7 @@ class Config(BaseModel):
     session_risk: SessionRisk = SessionRisk()
     output_spell: OutputSpell = OutputSpell()
     output_partial: OutputPartial = OutputPartial()
+    key_formats: KeyFormats = KeyFormats()
     session_guard: SessionGuardSpec = SessionGuardSpec()
     input_review: InputReviewSpec = InputReviewSpec()
     max_concurrent_inference: int = Field(4, ge=1)   # classifier/translator calls running at once (CPU DoS guard)

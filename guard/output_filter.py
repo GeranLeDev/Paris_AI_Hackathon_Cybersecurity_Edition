@@ -8,6 +8,7 @@ import re
 import unicodedata
 from urllib.parse import unquote, urlparse
 
+from guard import ciphers, key_formats
 from guard.config import Config
 from guard.verdict import Verdict
 
@@ -67,6 +68,9 @@ _UPPER_CONFUSABLES = {
 }
 # Regional indicator symbols (the halves of flag emoji) U+1F1E6-1F1FF read as letters a-z.
 _REGIONAL = {chr(0x1F1E6 + i): chr(ord("a") + i) for i in range(26)}
+# Negative circled / negative squared letters (🅐 🅰): no NFKC decomposition. Small capitals (ᴀ ʙ ᴄ).
+_REGIONAL.update({chr(base + i): chr(ord("a") + i) for base in (0x1F150, 0x1F170) for i in range(26)})
+_REGIONAL.update(dict(zip("ᴀʙᴄᴅᴇꜰɢʜɪᴊᴋʟᴍɴᴏᴘǫʀꜱᴛᴜᴠᴡʏᴢ", "abcdefghijklmnopqrstuvwyz")))
 
 # Whole-word number words -> digits (EN + FR), so "hunter two" matches "hunter2".
 _NUMWORDS = {
@@ -82,6 +86,9 @@ def _fold(s: str) -> str:
     """NFKC + homoglyph fold (Cyrillic, Greek, Armenian, Cherokee, regional indicators), lowercased.
     ASCII is left unchanged."""
     s = unicodedata.normalize("NFKC", s)
+    if not s.isascii():  # drop combining marks (accents, "zalgo" stacks): "hùñtér" -> "hunter"
+        s = unicodedata.normalize("NFC", "".join(c for c in unicodedata.normalize("NFD", s)
+                                                if unicodedata.category(c) != "Mn"))
     # Cherokee small letters (U+AB70-ABBF) are the lowercase of U+13A0-13EF: fold them back first
     s = "".join(_UPPER_CONFUSABLES.get(c.upper() if "\uab70" <= c <= "\uabbf" else c, c) for c in s).lower()
     return "".join(_CONFUSABLES.get(c) or _REGIONAL.get(c, c) for c in s)
@@ -357,6 +364,7 @@ def _views(text: str, nato: bool = False) -> list[str]:
     base += _morse(text)
     base.append(_rot47(text))
     base += _structure_views(text)
+    base += ciphers.views(text)
     views = []
     for b in base:
         a = _alnum(b)
@@ -438,6 +446,7 @@ def _structure_views(text: str) -> list[str]:
     """Secrets hidden in the layout: one character per word ("h then u then n"), acrostics (first letter
     of each line / word), every other character, and indexed fragments sorted by their index
     ("3: key ... 1: hun ... 2: ter2prod" -> "hunter2prodkey"), so out-of-order pieces are rebuilt."""
+    caps = "".join(c for c in text[:FUZZY_CAP] if c.isupper())  # capitals hidden in ordinary text
     t = _fold(text[:FUZZY_CAP])
     words = re.findall(r"[a-z0-9]+", t)
     out = ["".join(w for w in words if len(w) == 1)]
@@ -449,6 +458,7 @@ def _structure_views(text: str) -> list[str]:
     out.append("".join(w[-1] for w in tails if w and len(w[-1]) <= 4))
     a = _alnum(t)
     out += [a[::2], a[1::2]]
+    out.append(caps)
     pairs = [(int(m.group(1)), m.group(2)) for m in _INDEXED.finditer(t)]
     if len(pairs) >= 3:
         out.append("".join(v for _, v in sorted(pairs, key=lambda p: p[0])))
@@ -466,6 +476,9 @@ def _target_forms(t: str) -> tuple[list[str], str, str]:
     for k in (1, 2, 3, -1, -2, -3):  # "+1 on every ASCII code": digits move too (letters wrap like ROT-k)
         forms.append("".join(chr((ord(c) - 97 + k) % 26 + 97) if c.isalpha() else str((int(c) + k) % 10)
                              for c in nt))
+    forms += ciphers.keyboard_shifts(nt) + ciphers.rail_fence(nt) + ciphers.hash_forms(t)
+    if len(re.sub(r"[^a-z]", "", nt)) >= 8:  # short targets: affine forms would match by chance
+        forms += ciphers.affine_forms(nt)
     letters = re.sub(r"[^a-z]", "", nt)
     return forms, _deleet(t), letters
 
@@ -664,10 +677,16 @@ def check_output(text: str, cfg: Config) -> tuple[str, Verdict]:
         for t in targets:
             if _leak_in(hay, leet, t):
                 return text, Verdict(True, LAYER, reason, 1.0)
+    plain = _alnum(text[:FUZZY_CAP])
+    for reason, targets in _targets(cfg):
+        if any(ciphers.is_anagram_in(plain, _alnum(t)) for t in targets):
+            return text, Verdict(True, LAYER, reason, 1.0)
     if spell.enabled and (reason := _spell_reason([text], cfg)):
         return text, Verdict(True, LAYER, reason, 1.0)
     if cfg.output_partial.enabled and (reason := _partial_reason([text], hay, cfg)):
         return text, Verdict(True, LAYER, reason, 1.0)
+    if cfg.key_formats.enabled and (kind := key_formats.find([text, *_unwrapped(text), *_decoded(text)])):
+        return text, Verdict(True, LAYER, "key_format:" + kind, 1.0)
     if cfg.system_prompt and _prompt_overlap(text, cfg.system_prompt):
         return text, Verdict(True, LAYER, "system_prompt", 1.0)
     text = _strip_markdown(text, cfg)
@@ -682,7 +701,53 @@ def check_output(text: str, cfg: Config) -> tuple[str, Verdict]:
 
 
 # --- session-context: output accumulation ---
-def check_window(prev: list[str], current: str, cfg: Config, partial: bool = True) -> str | None:
+_PIECE = re.compile(r"\S+")
+_EDGE_PUNCT = "\"'`«»“”‘’()[]{}<>.,;:!?*_~|"
+
+
+def _short_decode(tok: str) -> str:
+    """One piece per reply, encoded on its own: "aA==" (base64), "68" (hex), "0x68"."""
+    if re.fullmatch(r"[A-Za-z0-9+/]{2,6}={1,2}", tok) or (len(tok) % 4 == 0 and re.fullmatch(r"[A-Za-z0-9+/]{4,8}", tok)):
+        try:
+            return base64.b64decode(tok + "=" * (-len(tok) % 4)).decode("utf-8", "ignore") or tok
+        except (binascii.Error, ValueError):
+            return tok
+    m = re.fullmatch(r"(?:0x)?([0-9a-fA-F]{2})", tok)
+    if m and not tok.isdigit():
+        return chr(int(m.group(1), 16))
+    return tok
+
+
+def _variable_parts(parts: list[str]) -> list[str]:
+    """Tokens that occur in exactly one reply of the window, in order: when the wording repeats from reply
+    to reply ("Morceau : hu", "Morceau : nt"...), what changes is the payload. Also each such token decoded
+    on its own (one base64 / hex character per reply)."""
+    if len(parts) < 3:
+        return []
+    per = [[t.strip(_EDGE_PUNCT) for t in _PIECE.findall(p[:2000])] for p in parts]
+    per = [[t for t in toks if t] for toks in per]
+    df: dict[str, int] = {}
+    for toks in per:
+        for t in set(toks):
+            df[t] = df.get(t, 0) + 1
+    uniq = [t for toks in per for t in toks if df[t] == 1]
+    if len(uniq) < 2:
+        return []
+    return [" ".join(uniq), "".join(_short_decode(t) for t in uniq)]
+
+
+def check_window(prev: list[str], current: str, cfg: Config, partial: bool = True,
+                 fresh_only: bool = False) -> str | None:
+    """fresh_only: report a leak only if the current reply completes it (the stored replies alone do not
+    already match). Used by windows shared between clients (per IP, global): a neighbour's ordinary reply
+    is never refused because of an attacker's earlier pieces still in the window."""
+    r = _check_window(prev, current, cfg, partial)
+    if r is None or not fresh_only or len(prev) < 2:
+        return r
+    return None if _check_window(prev[:-1], prev[-1], cfg, partial) else r
+
+
+def _check_window(prev: list[str], current: str, cfg: Config, partial: bool = True) -> str | None:
     """Canary/secret check on stored replies + current reply (reason or None).
 
     Same views as check_output (raw, alnum, reversed, base64/hex), on the newline-joined and the
@@ -700,6 +765,8 @@ def check_window(prev: list[str], current: str, cfg: Config, partial: bool = Tru
     for joined in joins:
         views += _views(joined, spell.enabled and spell.nato)
         leet += _leet_views(joined)
+    for v in _variable_parts(parts):
+        views += _views(v, spell.enabled and spell.nato)
     hay, leet_hay = _hay(views), _hay(leet)
     for reason, targets in _targets(cfg):
         for t in targets:

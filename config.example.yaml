@@ -92,6 +92,8 @@ decoys:
 #   max_score: 1.0
 # max_concurrent_inference: 4   # appels modèles simultanés (protection CPU)
 # session_window.ip_window: true + ip_replies: 32 -> 2e fenêtre de sortie par IP (refus sans ban).
+# session_window.global_window: true + global_replies: 32 -> 3e fenêtre sur tous les clients (rotation d'IP).
+# key_formats.enabled: true -> refuse les formats de clés connus (Anthropic, OpenAI, AWS, GitHub...) en sortie.
 allowed_link_domains: []
 layers:
   prompt_guard: true

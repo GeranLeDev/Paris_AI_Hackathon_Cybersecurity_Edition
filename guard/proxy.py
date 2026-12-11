@@ -99,6 +99,8 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
 
     # --- second reply window keyed by IP only: a new session_id does not reset it (refuse, never ban) ---
     ip_store = SessionStore(sw.model_copy(update={"replies": sw.ip_replies})) if sw.enabled and sw.ip_window else None
+    all_store = SessionStore(sw.model_copy(update={"replies": sw.global_replies})) \
+        if sw.enabled and sw.global_window else None
     sgc = cfg.session_guard
     sg = SessionGuard(sgc.secret, sgc.max_new_sessions_per_ip, sgc.window_s, sgc.lock_after_bans,
                       sgc.lock_after_strikes, sgc.lock_seconds or cfg.ban_seconds, sgc.max_entries, clock) \
@@ -432,15 +434,19 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             if not ov.blocked and wl is not None:  # session-context
                 ov = Verdict(True, "output_filter", wl, 1.0)
                 leak_scope = "window"
-            if not ov.blocked and ip_store is not None:  # same IP, any session id: full values only
+            # shared windows (same IP / everyone): partial pieces count, but only a reply that COMPLETES a
+            # leak is refused, so a neighbour's ordinary reply is never refused for an attacker's old pieces
+            for wstore, wkey, scope in ((ip_store, ("ip", ip), "ip_window"), (all_store, ("all",), "global_window")):
+                if ov.blocked or wstore is None:
+                    continue
                 try:
-                    il = await to_thread.run_sync(lambda: check_window(ip_store.replies(("ip", ip)), reply, cfg,
-                                                                       partial=False))
+                    il = await to_thread.run_sync(lambda: check_window(wstore.replies(wkey), reply, cfg,
+                                                                       fresh_only=True))
                 except Exception:
                     il = "layer_error"
                 if il is not None:
                     rec(Verdict(True, "output_filter", il, 1.0))
-                    return await refuse(leak_scope="ip_window")  # refuse only: NAT neighbours share the window
+                    return await refuse(leak_scope=scope)  # refuse only, never ban
             rec(ov)
             if ov.blocked:
                 partial_ban = ov.reason.startswith("partial_") and cfg.output_partial.ban
@@ -467,6 +473,8 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             store.add_reply(skey, reply)
         if ip_store is not None:
             ip_store.add_reply(("ip", ip), reply)
+        if all_store is not None:
+            all_store.add_reply(("all",), reply)
         return await finish(200, {"reply": reply, "blocked": False})
 
     return app

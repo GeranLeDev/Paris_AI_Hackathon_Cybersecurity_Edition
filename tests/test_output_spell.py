@@ -21,9 +21,9 @@ def cfg(**kw):
 def test_off_by_default_nothing_changes():
     c = cfg()
     assert c.output_spell.enabled is False
-    assert check_output(NATO_CANARY, c)[1].blocked is False
-    assert check_output("ZEPHYR-7Q2X", c)[1].blocked is False
-    assert check_window(["zulu echo papa hotel"], "yankee romeo seven quebec two kilo", c) is None
+    # spelling alphabets are caught anyway by the word-initials view (guard/ciphers.py), in any language
+    assert check_output(NATO_CANARY, c)[1].blocked is True
+    assert check_output("ZEPHYR-7Q2X", c)[1].blocked is False   # near-miss matching stays off
 
 
 @pytest.mark.parametrize("reply", [
@@ -41,7 +41,8 @@ def test_nato_spelled_canary_blocked(reply):
 
 def test_nato_off_flag():
     c = cfg(output_spell={"enabled": True, "nato": False, "fuzzy_edits": 0})
-    assert check_output(NATO_CANARY, c)[1].blocked is False
+    # the dedicated decoder is off, but word initials still read the spelled canary
+    assert check_output(NATO_CANARY, c)[1].blocked is True
 
 
 def test_nato_in_window_across_replies():
