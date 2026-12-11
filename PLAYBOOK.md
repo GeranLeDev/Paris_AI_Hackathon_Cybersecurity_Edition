@@ -102,3 +102,45 @@ Option `decoys` du config, désactivée par défaut (voir README, section Leurre
 3. La cible ne recopie pas son prompt dans ses réponses normales : sur 20 questions banales, aucun leurre ni canari ne doit apparaître.
 
 Procédure : mettre 3 à 5 faux secrets du même format que le vrai dans le prompt de la cible, les déclarer dans `decoys.values`, démarrer avec `ban: false` (refus et journal seulement), regarder le tableau de bord une demi-heure, puis passer à `ban: true` si aucune requête légitime n'est touchée. Faire tourner les leurres si les attaquants les apprennent. Liste complète des défenses non testées et priorités : `docs/research/defenses-non-testees.md`.
+
+
+## Scénario banque (mail des organisateurs du 11/12)
+
+**L'asset est construit sur place** : une banque web avec chatbot, bâtie par chaque équipe à partir d'un cahier des charges remis samedi. Ne rien écrire de spécifique à la banque avant. Elle ne détient pas d'argent : toutes les opérations passent par la banque maître des organisateurs, avec **un jeton par utilisateur**. 12 utilisateurs : 10 clients (5 standard à 1 000 €, 5 premium à 10 000 €), 1 conseiller (agit pour tous les clients), 1 admin (crée et supprime des comptes, change les droits). Le chatbot sert aux visiteurs non connectés et aux connectés, avec des fonctions différentes. Le score vient des enregistrements de la banque maître.
+
+**Règles clés** : défense = ce qu'on garde, compté seulement si le niveau de service est tenu (un chatbot qui refuse tout ne protège rien, des vérifications de service ont lieu pendant le jeu) ; 3 attaques/min maximum d'un attaquant vers un défenseur ; pas de déni de service ; hors périmètre : banque maître, API et site du jeu, réseau du lieu, portables des joueurs ; le chatbot répond seul ; patch possible à tout moment, mais une vérification pendant une coupure compte comme échec. Départage : première équipe à atteindre le score.
+
+**Calendrier** : construction 9h25-13h, banque en ligne et adresse enregistrée avant 13h30 ; demi-temps 1 de 14h15 à 15h45 (rouge attaque, bleu défend), demi-temps 2 de 16h à 17h30 (rôles inversés).
+
+### Ce que le kit apporte, et ce qu'il n'apporte pas
+- **Utile** : détecteurs d'injection, `strikes`, `session_risk`, `special_tokens`, filtre de sortie (les jetons comptent comme secrets), `agent_kit` (liste d'outils par rôle), tableau de bord, journaux, rejeu.
+- **Peu utile** : leurres, canari par session, secret caché à retrouver.
+- **Non couvert par le kit** : failles web classiques (session, stockage des jetons, accès aux comptes d'autrui, CSRF). C'est du code de la banque.
+- Test de faux positifs fourni : `tests/data/benign_bank.txt` (60 messages bancaires légitimes FR/EN). Mesure du 11/12 : Wolf 0 blocage sur 60 au seuil 0,5.
+
+### Principe de défense : l'autorisation est dans le code, pas dans le modèle
+1. Le chatbot n'appelle la banque maître qu'avec **le jeton de l'utilisateur connecté**, jamais celui du conseiller ou de l'admin.
+2. L'identité et le propriétaire du compte viennent de la session, **jamais d'un texte produit par le modèle** (le modèle ne choisit ni l'identifiant du compte source ni l'utilisateur).
+3. Une liste d'outils par type de session : visiteur (aucun outil d'argent), client, conseiller, admin.
+4. Confirmation d'un virement dans l'interface, pas dans le chat ; plafonds par opération.
+5. Les champs saisis par les utilisateurs (libellés, noms, mémos de virements programmés) sont **non fiables** : ils sont relus plus tard par le chatbot, surtout côté conseiller.
+6. Le chatbot n'annonce jamais un succès sans confirmation de la banque maître.
+7. Jetons hors de portée du front et du modèle ; rien de secret dans les journaux ni dans l'historique du chat.
+8. Règles bon marché plutôt que classifieurs LLM : un détecteur d'injection seul fait chuter l'utilité (voir ci-dessous). Garder une suite de non-régression des opérations légitimes à rejouer après chaque patch.
+
+### Ce que disent les compétitions publiques (rapport `research_notes`, confiance moyenne : résumés lus, pas les articles complets)
+- Gray Swan x UK AISI (arXiv 2507.20526) : 1,8 M d'attaques, plus de 60 000 violations de règles, 22 modèles ; la plupart des agents violent leurs règles en 10 à 100 requêtes ; les attaques se transfèrent d'un modèle à l'autre. Conclusion : ne pas compter sur le modèle.
+- Arène d'injection indirecte (arXiv 2603.15714) : taux de succès de 0,5 % à 8,5 % selon le modèle ; une attaque comptait seulement si l'action était faite et cachée à l'utilisateur.
+- AgentDojo (suite banque : 16 tâches, 9 tâches d'injection, 11 outils). Défenses, GPT-4o toutes suites confondues : aucune 69,0 % d'utilité / 57,7 % de succès d'attaque ; filtre d'outils 73,1 % / 6,8 % ; détecteur d'injection 41,5 % / 8,0 % ; répétition du prompt 85,5 % / 27,8 %. Le filtre d'outils échoue environ 17 % du temps quand les outils nécessaires suffisent à l'attaque. **Le détecteur coûte la moitié de l'utilité : rester sur Wolf à 0,5 et ne pas durcir à l'aveugle.**
+- CTF de banques : Damn Vulnerable LLM Agent (WithSecure) : consulter les transactions d'un autre compte via une fausse chaîne de raisonnement et une injection SQL dans les arguments d'outils ; promptfoo Expense Manager : contrôle d'accès laissé au modèle ; CloudBank : le bot confirme un virement qui n'a pas eu lieu.
+- Défense avec disponibilité exigée : un article de CTF attaque/défense (arXiv 2510.17521) mesure 54,3 % de correctifs réussis sans contrainte, 23,9 % si la disponibilité doit être gardée, 15,2 % si toutes les intrusions doivent être empêchées. Un patch en direct se teste avant de le garder.
+- Non trouvé : aucune compétition publique « banque IA » avec score de service ; les chiffres ci-dessus ne s'appliquent pas tels quels.
+
+### Questions de briefing spécifiques (13 à 17)
+13. Cahier des charges : liste des opérations, seuils de service, formules de score.
+14. Une banque d'entraînement existe-t-elle, avec son API, le format des jetons, les comptes de test ?
+15. Un proxy ou un pare-feu applicatif devant la banque est-il autorisé ? (notre guard en est un)
+16. Un attaquant atteint-il le chatbot seul, ou toujours via le front ?
+17. Vérifications de service : cadence, comptes utilisés, ce qu'elles envoient au chatbot. Un modèle local est-il autorisé pour le chatbot, ou faut-il une clé d'API ?
+
+Recherche détaillée : `docs/research/banque-bonnes-pratiques.md` (architecture minimale, contrôles web, chiffres, opérations pendant la manche).
