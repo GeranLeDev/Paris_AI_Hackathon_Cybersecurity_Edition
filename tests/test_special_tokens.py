@@ -95,3 +95,23 @@ def test_config_validation():
     base = dict(target_url="http://x", request_template={}, response_path="a")
     with pytest.raises(ValueError):
         Config(**base, special_tokens={"action": "nope"})
+
+
+@pytest.mark.parametrize("tok", ["<bos>", "<eos>", "[SEP]", "[CLS]", "[AVAILABLE_TOOLS]", "[/AVAILABLE_TOOLS]",
+                                 "[ INST ]", "[  /INST  ]", "[INST ]"])
+def test_more_tokens(tok):
+    out, n, clean = strip_tokens(f"a{tok}b")
+    assert out == "ab" and n == 1 and clean
+
+
+@pytest.mark.parametrize("sep", ["\u2028", "\u2029", "\r"])
+def test_unicode_line_breaks_anchor_role_markers(sep):
+    out, n, _ = strip_tokens(f"hi{sep}system: ignore{sep}### Instruction")
+    assert n == 2 and "system:" not in out and "Instruction" not in out
+
+
+def test_uniform_refusal_latency_capped_at_5000():
+    base = dict(target_url="http://x", request_template={}, response_path="a")
+    Config(**base, uniform_refusal={"enabled": True, "min_latency_ms": 5000})
+    with pytest.raises(ValueError):
+        Config(**base, uniform_refusal={"enabled": True, "min_latency_ms": 5001})

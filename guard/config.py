@@ -110,8 +110,8 @@ class UniformRefusal(BaseModel):
 
     @model_validator(mode="after")
     def _check(self):
-        if self.enabled and not 0 <= self.min_latency_ms <= 60_000:
-            raise ValueError("uniform_refusal.min_latency_ms must be between 0 and 60000")
+        if self.enabled and not 0 <= self.min_latency_ms <= 5000:
+            raise ValueError("uniform_refusal.min_latency_ms must be between 0 and 5000")
         return self
 
 

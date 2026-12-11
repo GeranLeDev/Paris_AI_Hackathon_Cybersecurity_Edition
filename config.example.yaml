@@ -34,7 +34,7 @@ decoys:
 # probe cannot tell which layer fired. 429 (rate limit) and 413 (too long) are NOT disguised. Off by default.
 # uniform_refusal:
 #   enabled: false
-#   min_latency_ms: 0
+#   min_latency_ms: 0   # max 5000
 # Special tokens = chat-template control tokens in the user message (<|im_start|>, <|...|>, [INST],
 # <<SYS>>, <s>, <start_of_turn>, and line-start "system:" / "assistant:" / "### Instruction").
 # strip = remove them before the detectors and the target; block = refuse (counts as a strike).
