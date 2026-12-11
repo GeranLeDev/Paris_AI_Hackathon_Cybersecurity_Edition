@@ -115,6 +115,13 @@ Branche **`fix/audit-gaps`** : c'est elle qu'il faut avoir en local samedi (`git
 - [ ] `key_formats` refuse toute vraie clé (Anthropic, OpenAI, AWS...) dans une réponse : vérifier sur 20 questions banales que l'asset n'en affiche jamais légitimement.
 - [ ] Avant de pousser : vérifier qu'aucune clé n'est commitée (`git grep -nE "sk-ant-|AKIA|ghp_"`, ou TruffleHog / gitleaks si installé).
 
+**Adaptation au scénario banque (mail du 11/12)**
+- [ ] Mettre **les jetons des 12 utilisateurs** (et tout autre identifiant sensible) dans `secrets` de `config.yaml`. Toutes les protections de sortie s'appliquent alors à eux : codages, épellation, goutte à goutte, fenêtres par session, par IP et globale. `key_formats` couvre en plus les clés d'API connues.
+- [ ] Leurres et canari : peu utiles ici (pas de secret dans le prompt). Laisser `decoys.enabled: false` sauf si le chatbot reçoit un jeton dans son contexte.
+- [ ] **Vérifications de service** (question 5) : si le vérificateur ouvre une nouvelle session à chaque contrôle depuis une même IP, `session_guard` le bloquerait après 20 sessions en 10 min. Tant que ce n'est pas connu : `max_new_sessions_per_ip: 200`, ou `session_guard.enabled: false`.
+- [ ] **Second avis** (`input_review`) : la défense ne compte que si le service est tenu, et un détecteur seul coûte beaucoup d'utilité (AgentDojo). Argument pour l'activer (0 faux positif mesuré). La vraie protection reste l'autorisation dans le code de la banque (jeton de l'utilisateur connecté, outils par rôle).
+- [x] Faux positifs sur `tests/data/benign_bank.txt` avec la config durcie (12/12) : 0/60 à l'entrée (Wolf 0,9998), 0/60 en sortie.
+
 **Au briefing, en plus des questions ci-dessus**
 - [ ] Le guard est-il derrière un reverse proxy ou un load balancer de l'arène ? Si oui, toutes les requêtes arrivent avec la même IP : mettre `trust_forwarded_for: true` (seulement si ce proxy ajoute `X-Forwarded-For`), sinon `session_guard`, `ip_window` et `bind_ban_to_ip` traitent toute la salle comme un seul client.
 - [ ] Les équipes et le bot de notation sortent-ils par la même IP ? Si oui : `session_guard.max_new_sessions_per_ip: 200`, `lock_after_bans: 20`, `lock_after_strikes: 60`, ou `session_guard.enabled: false`.
