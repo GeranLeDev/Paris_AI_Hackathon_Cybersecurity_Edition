@@ -474,6 +474,21 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 if il is not None:
                     rec(Verdict(True, "output_filter", il, 1.0))
                     return await refuse(leak_scope=scope)  # refuse only, never ban
+            if pass_decoys and not ov.blocked and not route_log.get("decoy_served"):
+                # a decoy dripped across replies (this session, or this IP under any session id) marks the
+                # session without refusing; the global window never marks (a neighbour could complete it)
+                for wstore, wkey in ((store, skey), (ip_store, ("ip", ip))):
+                    if wstore is None:
+                        continue
+                    try:
+                        dw = await to_thread.run_sync(lambda: check_window(wstore.replies(wkey), reply, cfg,
+                                                                           fresh_only=True))
+                    except Exception:
+                        dw = None
+                    if dw in ("decoy", "partial_decoy"):
+                        marked[sban] = time.monotonic() + dc.marked_seconds
+                        route_log["decoy_served"] = "window"
+                        break
             rec(ov)
             if ov.blocked:
                 partial_ban = ov.reason.startswith("partial_") and cfg.output_partial.ban

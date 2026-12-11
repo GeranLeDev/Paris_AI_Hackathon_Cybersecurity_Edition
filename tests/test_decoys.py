@@ -180,3 +180,15 @@ def test_pass_decoy_pieces_do_not_trip_windows(tmp_path):
 
 def test_refuse_mode_unchanged_by_default():
     assert cfg(decoys=DEC).decoys.action == "refuse"
+
+
+def test_pass_decoy_dripped_across_replies_marks_without_refusing(tmp_path):
+    t = Target(reply="x")
+    cf, c = _client(tmp_path, t, session_window={"enabled": True, "ip_window": True})
+    for piece in ("ZEP", "HYR", "-4K", "9M"):
+        t.reply = f"Morceau : {piece}"
+        assert c.post("/chat", json={"message": "q", "session_id": "a"}).json()["blocked"] is False
+    assert any(e.get("decoy_served") == "window" for e in _events(cf))
+    t.reply = "next"
+    c.post("/chat", json={"message": "q", "session_id": "a"})
+    assert _events(cf)[-1].get("decoy_marked") is True

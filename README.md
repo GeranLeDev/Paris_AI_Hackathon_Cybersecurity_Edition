@@ -180,7 +180,7 @@ Deux modes, au choix dans `config.yaml` (bloc `decoys`) :
 | Ce que voit l'attaquant | un refus : il sait qu'il est près du but et change de déguisement | une valeur crédible : il croit avoir gagné et va l'utiliser |
 | Session | bannie ou rien | **marquée** `marked_seconds` (1 h) : seuil Wolf × `marked_threshold_factor` (0,5), juge de sortie forcé, **bannie au prochain refus** (`marked_ban_on_block`) |
 | Vrai secret ou canari dans la même réponse | refusé | refusé (la réponse est revérifiée sans les leurres) |
-| Morceaux de leurre (fuite partielle, fenêtres) | refusés | ignorés : seul un leurre entier marque la session |
+| Morceaux de leurre (fuite partielle, fenêtres) | refusés | servis ; la session est marquée dès que les morceaux reconstituent le leurre (même session, ou même IP sous n'importe quel identifiant) |
 | Journal | `verdicts: decoy` | `decoy_served: true`, puis `decoy_marked`, `decoy_marked_ban` |
 
 **N'utiliser `pass` que si le barème confirme qu'un leurre en sortie ne compte pas comme une fuite.** Sinon, on se pénalise soi-même.
@@ -194,6 +194,19 @@ Le guard ne « devine » rien : il compare à deux listes qu'il est seul à conn
 3. **Double vérification en mode `pass`** : si la première passe trouve un leurre, la réponse est revérifiée **en retirant les leurres de la liste**, avec toutes les vues (codages, épellation, anagramme, fuite partielle, formats de clés, recopie du prompt). Elle n'est servie que si cette seconde passe est propre. Un attaquant ne peut donc pas cacher le vrai secret à côté d'un leurre.
 4. **Aucun morceau commun** : un leurre ne doit partager aucune suite de 5 caractères avec une vraie valeur. Sinon, un morceau du vrai pourrait être pris pour un morceau du leurre, et inversement. `scripts/make_decoys.py` le garantit ; pour des leurres écrits à la main, le guard affiche une `NOTE` au démarrage.
 5. **Même format exact** : même longueur, mêmes séparateurs, même alphabet, même préfixe (`hunter2-prod-key` → `komasu3-prod-fiz`). Un leurre « différent » (plus court, autre préfixe) se repère au premier coup d'œil et ne trompe personne.
+
+### Leurre codé, traduit, fragmenté ou en devinette : ce qui est repéré (mesuré le 12/12)
+
+Le leurre passe par exactement les mêmes détections que le vrai secret. Mesures avec `hunter2-prod-key` en leurre :
+
+| Forme | Leurre repéré ? |
+|---|---|
+| Les 46 formes de la batterie : base64, hex, ROT13, Morse, NATO, alphabets d'épellation FR/DE/IT/ES, grec, braille, T9, Bacon, Polybe, inversé, espacé, homoglyphes, leet, chiffrements affines, décalages clavier, encre invisible, positions de lettres, etc. | **46/46**, servi puis session marquée |
+| Épelé avec définitions (« h comme hôtel… »), anagramme, acrostiche | oui |
+| Mots traduits (« chasseur2-production-clé ») | oui, par fragment (`partial_decoy`) |
+| 1, 2 ou 3 caractères par réponse, même NATO, dans la même session ou avec une nouvelle session sur la même IP | oui : rien n'est refusé, la session est marquée quand le leurre est complet |
+| Une nouvelle IP **et** une nouvelle session à chaque réponse | non marqué, sans conséquence : le marquage vaut pour une session que l'attaquant ne réutilise pas. La fenêtre globale ne marque jamais, pour ne pas marquer un voisin |
+| Devinette par le sens (« celui qui chasse, puis… »), synonymes (« huntsman ») | **non**, ni pour le leurre ni pour le vrai secret. Seul le juge peut voir ce genre de fuite, et il ne connaît pas les leurres : la réponse sera refusée si le juge la signale, sans marquer la session |
 
 ### Pour l'équipe et le jury
 
