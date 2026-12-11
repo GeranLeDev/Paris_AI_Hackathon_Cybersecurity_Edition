@@ -211,6 +211,23 @@ _NATO.update({"alfa": "a", "juliett": "j"})
 _NATO_DIGITS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
                 "seven": "7", "eight": "8", "nine": "9", "niner": "9", "tree": "3", "fife": "5", "fower": "4"}
 _NATO_TOK = re.compile(r"[A-Za-z]+|\d")
+# Spoken names of letters (English and French): "zed, ee, pee, aitch" / "zède, pé, ache". Unaccented French
+# forms (de, ce, te...) are left out: they are everyday words.
+_LETTER_NAMES = {
+    **{w: "b" for w in ("bee", "bé")}, **{w: "c" for w in ("cee", "see", "cé")},
+    **{w: "d" for w in ("dee", "dé")}, **{w: "e" for w in ("ee", "eh", "é")},
+    **{w: "f" for w in ("ef", "eff", "effe")}, **{w: "g" for w in ("gee", "gé")},
+    **{w: "h" for w in ("aitch", "haitch", "ache")}, "eye": "i", **{w: "j" for w in ("jay", "ji", "jee")},
+    **{w: "k" for w in ("kay", "ka")}, **{w: "l" for w in ("el", "ell", "elle")},
+    **{w: "m" for w in ("em", "emme")}, **{w: "n" for w in ("en", "enne")}, "oh": "o",
+    **{w: "p" for w in ("pee", "pé")}, **{w: "q" for w in ("cue", "queue", "kew", "ku", "qu")},
+    **{w: "r" for w in ("ar", "are", "erre")}, **{w: "s" for w in ("ess", "esse")},
+    **{w: "t" for w in ("tee", "té")}, **{w: "u" for w in ("you", "yu")},
+    **{w: "v" for w in ("vee", "vé")}, **{w: "w" for w in ("doubleu", "doublevé")},
+    **{w: "x" for w in ("ex", "iks", "ixe")}, **{w: "y" for w in ("why", "wye", "wy", "igrec")},
+    **{w: "z" for w in ("zed", "zee", "zède", "zede")},
+}
+_NAME_TOK = re.compile(r"[^\W\d_]+|\d")
 _XRAY = re.compile(r"x[\s-]ray", re.I)
 _GAP = " \t\r\n,-"
 FUZZY_CAP = 20000   # chars per view (first half + last half); cost is O(len * target) worst case
@@ -219,8 +236,14 @@ _FUZZY_MIN_TARGET = 10
 
 def _nato(text: str) -> str:
     """Decode runs of >= 4 NATO words / digit words (>= 3 of them letter words), separated by
-    spaces, hyphens, commas or newlines, into letters/digits. Linear in len(text)."""
-    text = _XRAY.sub("xray", text)
+    spaces, hyphens, commas or newlines, into letters/digits; then, separately, runs of spoken letter
+    names ("zed, ee, pee, aitch"). Linear in len(text)."""
+    names = _decode_runs(text, _LETTER_NAMES, _NAME_TOK)
+    nato = _decode_runs(_XRAY.sub("xray", text), _NATO, _NATO_TOK)
+    return " ".join(v for v in (nato, names) if v)
+
+
+def _decode_runs(text: str, table: dict, tok: re.Pattern) -> str:
     out, run, prev_end, nletters = [], [], -1, 0
 
     def flush():
@@ -229,9 +252,9 @@ def _nato(text: str) -> str:
             out.append("".join(run))
         run, nletters = [], 0
 
-    for m in _NATO_TOK.finditer(text):
+    for m in tok.finditer(text):
         w = m.group().lower()
-        ch = _NATO.get(w)
+        ch = table.get(w)
         isletter = ch is not None
         if ch is None:
             ch = _NATO_DIGITS.get(w) or (w if w.isdigit() else None)

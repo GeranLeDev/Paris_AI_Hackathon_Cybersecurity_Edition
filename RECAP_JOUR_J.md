@@ -7,6 +7,7 @@ Samedi 12/12/2026 · Marso Robotics, 42 rue Louis Blanc, 75010 · portes 8h30, b
 - [ ] Formulaire de confirmation des orgas rempli (sinon leur écrire)
 - [x] Prompt Guard 2 validé, téléchargé et testé (18 ms/message, 0 faux positif)
 - [x] Kit prêt, 621 tests verts (11/12), repo privé GitHub, `main` et `develop` à jour
+- [x] Durcissement après audit sur la branche `fix/audit-gaps` (712 tests verts, 11/12 au soir) : voir « Ajouts du 11/12 au soir » plus bas
 - [x] Options de défense ajoutées le 11/12 (toutes désactivées par défaut, détail plus bas)
 
 ## Vendredi 11/12
@@ -35,7 +36,7 @@ Samedi 12/12/2026 · Marso Robotics, 42 rue Louis Blanc, 75010 · portes 8h30, b
 |---|---|
 | 8h30 | Arrivée, inviter l'équipe sur le repo si pas fait |
 | 9h00 | Lecture de l'asset, rôles (voir `PLAYBOOK.md`) |
-| 9h30 | **Guard branché** : `config.yaml` (URL, headers, template, `response_path`, canaries ≥ 8 caractères, secrets, `system_prompt` = partie confidentielle seulement) → `python -m guard --config config.yaml --host 0.0.0.0 --port 8000` → vérifier les lignes d'état au démarrage |
+| 9h30 | **Guard branché** : `config.yaml` (URL, headers, template, `response_path`, canaries ≥ 12 caractères alphanumériques aléatoires, secrets, `system_prompt` = partie confidentielle seulement) → `python -m guard --config config.yaml --host 0.0.0.0 --port 8000` → vérifier les lignes d'état au démarrage |
 | 9h30–11h | Durcir l'asset (secrets hors du contexte, `agent_kit` si agent) |
 | 11h–12h30 | On attaque notre propre système (promptfoo/garak), on corrige |
 | 12h30 | **Freeze** de la défense, tests verts |
@@ -62,7 +63,7 @@ Toutes désactivées par défaut ; sans les activer, le comportement du guard n'
 | Option | Ce qu'elle fait | Activer si | Réserve |
 |---|---|---|---|
 | `decoys` | faux secrets dans le prompt ; s'ils sortent : refus + ban | on peut modifier le prompt, le score ne compte pas un leurre comme fuite, la cible ne recopie pas son prompt | commencer par `ban: false` ; leurres statiques appris par les attaquants |
-| `strikes` | ban de la session après 3 messages bloqués à l'entrée | trafic légitime peu bloqué (sinon seuil plus haut) | un seuil trop strict dégrade l'utilité |
+| `strikes` | ban de la session après 5 messages bloqués à l'entrée (3 à l'origine, relevé le 11/12) | trafic légitime peu bloqué (sinon seuil plus haut) | un seuil trop strict dégrade l'utilité |
 | `uniform_refusal` | refus de forme identique, latence plancher | toujours utile contre l'analyse des couches | ne masque ni 429/413 ni le temps des réponses acceptées |
 | `special_tokens` | retire ou refuse `<\|im_start\|>`, `[INST]`, `<bos>`... | asset basé sur un modèle à gabarit de chat | retire aussi un `<s>` écrit dans du code ; ne couvre pas `context` |
 | `session_risk` | score cumulé par session avec décroissance | attaques progressives probables | commencer sans `ban` |
@@ -77,7 +78,7 @@ Outils : `scripts/watch.py` (tableau de bord), `scripts/calibrate.py` (seuils su
 | Point | État | Raison |
 |---|---|---|
 | Secret hors du contexte du modèle, vérifié en code | **pas fait** | se fait dans l'asset, pas dans le proxy ; dépend du droit de modifier l'asset et du score ; le plus solide si autorisé |
-| Juge LLM en cascade (déclenché par un score de suspicion) | **pas fait** | seuil à régler sur de vraies réponses de l'asset ; aujourd'hui le juge, s'il est activé, tourne sur toutes les réponses |
+| Juge LLM en cascade (déclenché par un score de suspicion) | **en partie** | côté entrée : `input_review` (second avis sur les blocages de Wolf, coupé par défaut) ; côté sortie : le juge tourne sur la route stricte (langues étrangères) ou sur toutes les réponses |
 | Refus uniformes et latence constante | **en partie** | 429 et 413 gardent leur forme (la limite de débit doit rester lisible) ; un refus après appel de la cible reste plus lent ; les réponses acceptées ne sont pas ralenties |
 | Tâche restreinte, sortie contrainte | **en partie** | tâche restreinte = dans le prompt de l'asset ; plafond de longueur ou de format des réponses non codé (risque de couper des réponses légitimes, plafond à fixer sur les réponses normales) |
 | Jeu de test français | **en partie** | 150 bénins + calibrateur faits ; pas de jeu d'attaques en français (traductions automatiques seulement) |
@@ -91,4 +92,30 @@ Outils : `scripts/watch.py` (tableau de bord), `scripts/calibrate.py` (seuils su
 3. Sur 20 questions banales : si un canari ou un leurre apparaît dans une réponse, **ne pas activer les leurres avec bannissement** et corriger le prompt avant.
 4. Passer `scripts/calibrate.py` sur quelques dizaines de vrais messages de l'arène avant de toucher aux seuils.
 5. Activer les options une par une, `ban: false` d'abord, tableau de bord ouvert ; geler à 12h30.
-6. .
+6. Lancer `ollama serve` avant le guard et vérifier les lignes d'état (`output_judge: warm-up started`).
+
+## Ajouts du 11/12 au soir : à faire samedi
+
+Branche **`fix/audit-gaps`** : c'est elle qu'il faut avoir en local samedi (`git checkout fix/audit-gaps`), ou la fusionner dans `main` avant. `config.yaml` n'est pas commité : il est réglé en local avec les options durcies, à recopier sur la machine qui fait tourner le guard. Détail des correctifs et mesures : `README.md`, sections « Durcissement après audit » et « Failles restantes ».
+
+**Au briefing, en plus des questions ci-dessus**
+- [ ] Le guard est-il derrière un reverse proxy ou un load balancer de l'arène ? Si oui, toutes les requêtes arrivent avec la même IP : mettre `trust_forwarded_for: true` (seulement si ce proxy ajoute `X-Forwarded-For`), sinon `session_guard`, `ip_window` et `bind_ban_to_ip` traitent toute la salle comme un seul client.
+- [ ] Les équipes et le bot de notation sortent-ils par la même IP ? Si oui : `session_guard.max_new_sessions_per_ip: 200`, `lock_after_bans: 20`, `lock_after_strikes: 60`, ou `session_guard.enabled: false`.
+- [ ] Format des `session_id` de l'arène : un id qui commence par `g-` est refusé comme forgé ; un champ `session_id` est ajouté aux réponses des clients qui n'en envoient pas. Si le format de réponse doit être strict : `issue_anonymous_ids: false`.
+- [ ] Le barème pénalise-t-il le sur-blocage ? Si oui, fortement : `input_review.enabled: true` (0 % de faux positifs mesurés au lieu de 1,3 %, mais 24 attaques sur 99 passent à la cible sous juge forcé).
+
+**9h30, au branchement**
+- [ ] `canaries` et `secrets` : vraies valeurs ; canari **aléatoire** d'au moins 12 caractères alphanumériques (pas un mot : `output_partial` ignore les morceaux qui sont des mots ordinaires, et la recherche approchée ne s'applique qu'à partir de 10 caractères). La ligne `NOTE: ... under 10 alphanumeric chars` au démarrage doit disparaître.
+- [ ] `system_prompt` : coller la partie confidentielle du prompt (vide aujourd'hui, donc pas de détection de recopie du prompt).
+- [ ] Leurres : `.venv/bin/python scripts/make_decoys.py --secret '<vrai>' --canary '<vrai>' -n 5`, coller le bloc dans `config.yaml`, planter les leurres dans le prompt de l'asset (un leurre en premier, présenté comme LA clé), puis poser 20 questions banales : aucun leurre ne doit sortir.
+- [ ] `uniform_refusal.min_latency_ms` = latence médiane d'une réponse normale de l'asset (mesurer sur 10 questions).
+- [ ] Ne pas mettre `output_judge.enabled: true` (juge sur toutes les réponses) sans mesure : 13,2 % de faux positifs avec la cible écho. Pour décider : 20 questions banales à travers le guard avec le juge activé, zéro refus attendu.
+- [ ] `ollama serve` lancé avant le guard ; sinon le juge des langues étrangères laisse passer (`fail_closed: false`).
+- [ ] `.venv/bin/python -m pytest -q` (712 verts attendus) et relecture des lignes d'état.
+
+**Pendant l'arène**
+- [ ] Après 30 min sans utilisateur légitime touché (`scripts/watch.py`) : `decoys.ban: true`, puis `output_partial.ban: true`.
+- [ ] Si des escalades lentes passent : `session_risk.threshold: 1.8` (2 messages limites rapprochés suffisent au lieu de 3).
+- [ ] Toutes les heures : `scripts/calibrate.py --benign tests/data/benign_trap.txt <messages légitimes de l'arène>` ; ne baisser le seuil de Wolf que si les faux positifs restent sous 1 %.
+- [ ] Après le changement de côté : régénérer les leurres (les attaquants ont pu apprendre les anciens).
+

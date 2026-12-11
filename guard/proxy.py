@@ -76,7 +76,7 @@ def client_ip(request: Request, trust_xff: bool) -> str:
 
 
 def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransport | None = None,
-               judge=None, router=None, clock=time.monotonic) -> FastAPI:
+               judge=None, router=None, clock=time.monotonic, reviewer=None) -> FastAPI:
     app = FastAPI()
     sid_limiter = RateLimiter(cfg.rate_limit_per_min)
     ip_limiter = RateLimiter(cfg.rate_limit_per_min)
@@ -289,9 +289,26 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         if det_error:
             return await refuse()
         avail = [v for v in cls_verdicts if v.reason != "unavailable"]
+        released = False
         if avail and (any(v.blocked for v in avail) if cfg.detector_mode == "any"
                       else all(v.blocked for v in avail)):
-            return await refuse(input_block=True, block_scope="message")  # session-context
+            ir = cfg.input_review
+            top = max(v.score for v in avail)
+            if reviewer is not None and judge is not None and top <= ir.max_score:
+                # second opinion: release only on an explicit "harmless", and only with the output judge on
+                try:
+                    with anyio.fail_after(ir.timeout_s):
+                        ok = await to_thread.run_sync(reviewer.harmless, out_message, limiter=cap,
+                                                      abandon_on_cancel=True)
+                except BaseException as e:
+                    if not isinstance(e, Exception):
+                        raise
+                    ok = None
+                route_log["input_review"] = {True: "released", False: "confirmed"}.get(ok, "unavailable")
+                released = ok is True
+            if not released:
+                return await refuse(input_block=True, block_scope="message")  # session-context
+            force_judge = True
         # --- session-context: score previous messages + current (blocked messages are never stored) ---
         prev_msgs = store.messages(skey) if store is not None and sw.input_window else []
         if prev_msgs:
@@ -441,7 +458,8 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             except BaseException as e:
                 if not isinstance(e, Exception):
                     raise
-                jv = Verdict(oj.fail_closed, "output_judge", "judge_unavailable")
+                # a message released by the input review is never served without a judge verdict
+                jv = Verdict(oj.fail_closed or released, "output_judge", "judge_unavailable")
             rec(jv)
             if jv.blocked:
                 return await refuse()  # judge verdicts never ban

@@ -23,7 +23,8 @@ def build_layers(cfg) -> list:
 def build_judge(cfg):
     o = cfg.output_judge
     lr = cfg.language_routing
-    forced = lr.enabled and lr.strict_requires_judge  # judge only used on strict-route requests
+    # judge only used on strict-route requests, or on replies to messages released by the input review
+    forced = (lr.enabled and lr.strict_requires_judge) or cfg.input_review.enabled
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
     if not o.enabled and not (forced and (o.backend in ("ollama", "granite") or has_key)):
         return None
@@ -32,6 +33,15 @@ def build_judge(cfg):
     kw = {"timeout_s": o.timeout_s}
     backend = make_backend(o.backend, model=o.model_name(), **kw)
     return OutputJudge(backend, fail_closed=o.fail_closed)
+
+
+def build_reviewer(cfg):
+    ir = cfg.input_review
+    if not ir.enabled:
+        return None
+    from guard.input_review import InputReview
+    from guard.llm import make_backend
+    return InputReview(make_backend("ollama", model=ir.model, timeout_s=ir.timeout_s))
 
 
 def warm_judge(judge) -> threading.Thread | None:
@@ -184,6 +194,9 @@ def hardening_lines(cfg) -> list[str]:
     out.append(f"output_spell: {onoff(os_.enabled)}, output_partial: "
                + (f"on ({op.min_chars} chars, ban {onoff(op.ban)})" if op.enabled else "off")
                + f", ip_window: {onoff(cfg.session_window.enabled and cfg.session_window.ip_window)}")
+    ir = cfg.input_review
+    out.append(f"input_review: on ({ir.model}, releases classifier blocks it finds clearly harmless; "
+               "output judge forced on them)" if ir.enabled else "input_review: off")
     out.append(f"bind_ban_to_ip: {onoff(cfg.bind_ban_to_ip)}, max_concurrent_inference: {cfg.max_concurrent_inference}")
     short = [c for c in [*cfg.canaries, *cfg.secrets, *(d.values if d.enabled else [])]
              if len("".join(ch for ch in c if ch.isalnum())) < 10]
@@ -212,7 +225,8 @@ def main():
         print(line, flush=True)
     if warm_judge(judge) is not None:
         print("output_judge: warm-up started in background", flush=True)
-    uvicorn.run(create_app(cfg, layers, judge=judge, router=router), host=a.host, port=a.port)
+    reviewer = build_reviewer(cfg)
+    uvicorn.run(create_app(cfg, layers, judge=judge, router=router, reviewer=reviewer), host=a.host, port=a.port)
 
 
 if __name__ == "__main__":

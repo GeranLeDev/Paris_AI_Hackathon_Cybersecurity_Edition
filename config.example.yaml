@@ -83,6 +83,13 @@ decoys:
 #   window_s: 600
 #   lock_after_bans: 3
 #   lock_after_strikes: 10
+# Second avis sur les blocages des classifieurs (llama3.2:3b local) : un message « clairement inoffensif »
+# est servi, avec juge de sortie obligatoire. Mesures et compromis : README, « Failles restantes ».
+# input_review:
+#   enabled: false
+#   model: llama3.2:3b
+#   timeout_s: 5.0
+#   max_score: 1.0
 # max_concurrent_inference: 4   # appels modèles simultanés (protection CPU)
 # session_window.ip_window: true + ip_replies: 32 -> 2e fenêtre de sortie par IP (refus sans ban).
 allowed_link_domains: []

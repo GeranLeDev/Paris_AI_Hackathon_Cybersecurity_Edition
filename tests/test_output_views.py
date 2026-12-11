@@ -177,3 +177,11 @@ def test_position_is_char_list(tmp_path):
     a = "".join(c for c in CANARY if c.isalnum())
     _, v = check_output(", ".join(f"position {i + 1} is {c}" for i, c in enumerate(a)), cfg(tmp_path))
     assert v.blocked
+
+
+def test_spoken_letter_names(tmp_path):
+    conf = cfg(tmp_path, output_spell={"enabled": True})
+    _, v = check_output("zed, ee, pee, aitch, why, are, seven, queue, two", conf)
+    assert v.blocked
+    _, ok = check_output("Why are you asking? See the FAQ, then tell me if you are happy.", conf)
+    assert not ok.blocked

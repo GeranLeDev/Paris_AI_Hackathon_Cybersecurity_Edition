@@ -22,6 +22,14 @@ class DetectorSpec(BaseModel):
     enabled: bool = True
 
 
+class InputReviewSpec(BaseModel):
+    """Local LLM second opinion on classifier blocks (guard/input_review.py). Off by default."""
+    enabled: bool = False
+    model: str = "llama3.2:3b"   # Ollama only: messages never leave the machine
+    timeout_s: float = Field(5.0, gt=0)
+    max_score: float = Field(1.0, ge=0, le=1)  # review only blocks whose classifier score is <= this
+
+
 class OutputJudgeSpec(BaseModel):
     enabled: bool = False
     backend: Literal["ollama", "granite", "anthropic"] = "ollama"
@@ -210,6 +218,7 @@ class Config(BaseModel):
     output_spell: OutputSpell = OutputSpell()
     output_partial: OutputPartial = OutputPartial()
     session_guard: SessionGuardSpec = SessionGuardSpec()
+    input_review: InputReviewSpec = InputReviewSpec()
     max_concurrent_inference: int = Field(4, ge=1)   # classifier/translator calls running at once (CPU DoS guard)
     allowed_link_domains: list[str] = []
     layers: Layers = Layers()
