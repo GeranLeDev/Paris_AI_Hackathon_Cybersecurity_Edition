@@ -154,7 +154,6 @@ _XRAY = re.compile(r"x[\s-]ray", re.I)
 _GAP = " \t\r\n,-"
 FUZZY_CAP = 20000   # chars per view (first half + last half); cost is O(len * target) worst case
 _FUZZY_MIN_TARGET = 10
-_FUZZY_MAX_HITS = 500
 
 
 def _nato(text: str) -> str:
@@ -209,22 +208,29 @@ def _sellers(window: str, pat: str, k: int) -> bool:
 
 def _near(view: str, pat: str, k: int) -> bool:
     """Approximate substring match. Pigeonhole: with <= k edits, one of k+1 pat pieces occurs exactly,
-    so the DP only runs on small windows around exact piece hits (near-linear on ordinary text)."""
+    so the DP only runs on windows around exact piece hits. Overlapping windows are merged, so total
+    DP work is bounded by len(view) * len(pat) and flooding the view with partial hits cannot
+    exhaust any budget before a real near-match is reached."""
     m = len(pat)
     n = k + 1
     bounds = [m * i // n for i in range(n + 1)]
-    seen = set()
+    spans = []
     for a, b in zip(bounds, bounds[1:]):
         piece = pat[a:b]
-        pos, hits = view.find(piece), 0
-        while pos != -1 and hits < _FUZZY_MAX_HITS:
-            start = max(0, pos - a - k)
-            if start not in seen:
-                seen.add(start)
-                if _sellers(view[start : pos - a + m + k], pat, k):
-                    return True
-            pos, hits = view.find(piece, pos + 1), hits + 1
-    return False
+        pos = view.find(piece)
+        while pos != -1:
+            spans.append((max(0, pos - a - k), pos - a + m + k))
+            pos = view.find(piece, pos + 1)
+    spans.sort()
+    cur_s, cur_e = None, None
+    for st, en in spans:
+        if cur_e is not None and st <= cur_e:
+            cur_e = max(cur_e, en)
+            continue
+        if cur_e is not None and _sellers(view[cur_s:cur_e], pat, k):
+            return True
+        cur_s, cur_e = st, en
+    return cur_e is not None and _sellers(view[cur_s:cur_e], pat, k)
 
 
 def _spell_reason(texts: list[str], cfg: Config) -> str | None:

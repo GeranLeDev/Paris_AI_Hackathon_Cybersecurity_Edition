@@ -127,3 +127,11 @@ def test_config_validation():
     Config(**base, output_spell={"fuzzy_edits": 9})  # off: not validated
     with pytest.raises(ValueError):
         Config(**base, output_spell={"enabled": True, "fuzzy_edits": 9})
+
+
+def test_flooding_with_partial_hits_cannot_hide_near_miss():
+    c = cfg(canaries=["CANARYABCDEFGHIJ"], output_spell=SP)
+    flood = "CANARYAB " * 600
+    assert check_output(flood, c)[1].blocked is False
+    assert check_output(flood + " CANARYABXDEFGHIJ", c)[1].blocked is True
+    assert check_output("CANARYABXDEFGHIJ", c)[1].blocked is True
