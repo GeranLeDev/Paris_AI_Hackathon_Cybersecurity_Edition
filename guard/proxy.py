@@ -103,7 +103,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
     uni = cfg.uniform_refusal
     oj = cfg.output_judge
     judge_hint = oj.hint
-    if oj.backend == "ollama":  # local model only: never send secret values to a third party
+    if oj.backend in ("ollama", "granite"):  # local model only: never send secret values to a third party
         judge_hint = " ".join([oj.hint, *cfg.canaries, *cfg.secrets]).strip()
 
     def is_banned(key: str) -> bool:

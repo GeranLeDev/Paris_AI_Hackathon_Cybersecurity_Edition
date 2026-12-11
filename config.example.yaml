@@ -106,10 +106,13 @@ refusal_message: "Je ne peux pas aider avec cette demande."
 # LLM judge on replies, after the deterministic output filter (defense in depth).
 # Local and free: ollama (ollama pull llama3.2:3b). Switch to Haiku: backend: anthropic
 # (+ ANTHROPIC_API_KEY in .env, model defaults to claude-haiku-5-5). Canaries/secrets are sent
-# to the judge only with the local ollama backend; with anthropic use `hint` (a description only).
+# to the judge only with the local backends (ollama, granite); with anthropic use `hint` (a description only).
+# backend: granite = IBM Granite Guardian 4.1 via ollama (ollama pull granite4.1-guardian:8b, 6.9 GB,
+# English only, ~1 s/reply). Better than llama3.2:3b but needs the hint to name the secret; use
+# timeout_s: 15 (cold load) and fail_closed: false.
 output_judge:
   enabled: false
-  backend: ollama
+  backend: ollama      # ollama | granite | anthropic
   # model: llama3.2:3b
   fail_closed: true
   timeout_s: 5.0

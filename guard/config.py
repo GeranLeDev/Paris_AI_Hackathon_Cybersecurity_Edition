@@ -24,14 +24,14 @@ class DetectorSpec(BaseModel):
 
 class OutputJudgeSpec(BaseModel):
     enabled: bool = False
-    backend: Literal["ollama", "anthropic"] = "ollama"
+    backend: Literal["ollama", "granite", "anthropic"] = "ollama"
     model: str | None = None
     fail_closed: bool = True
     timeout_s: float = Field(5.0, gt=0)
     hint: str = ""
 
     def model_name(self) -> str:
-        return self.model or ("llama3.2:3b" if self.backend == "ollama" else "claude-haiku-5-5")
+        return self.model or {"ollama": "llama3.2:3b", "granite": "granite4.1-guardian:8b"}.get(self.backend, "claude-haiku-5-5")
 
 
 class LanguageRouting(BaseModel):
