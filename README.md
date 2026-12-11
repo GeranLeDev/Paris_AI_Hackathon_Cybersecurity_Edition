@@ -4,6 +4,22 @@ Un proxy inverse (le "guard") se place devant l'asset IA de l'équipe, filtre le
 
 Périmètre : attaques uniquement contre nos propres systèmes et ceux de l'arène autorisés par les organisateurs.
 
+## Résultats mesurés (10-11/12/2026)
+
+Carnet de bord complet avec graphiques : « Kit cyber hackathon : carnet de bord complet » (document Claude Docs partagé par l'équipe, hors dépôt). Détails et méthodes dans `docs/research/`.
+
+| Mesure | Résultat | Rapport |
+| --- | --- | --- |
+| Détection d'injection, seuil 0,5 (1 364 attaques, 1 089 bénins) | Wolf 89,9 % pour 0,2 % de faux positifs ; Horizon-small 94,9 % pour 2,4 % ; Prompt Guard 2 49,0 % pour 0,7 % | `benchmark-detecteurs.md` |
+| Français contre anglais | perte de 18 à 29 points ; Wolf 75,4 % vers 57,6 % | `robustesse-detecteurs.md` |
+| Évasion (largeur nulle, espacé, leet) | normalisation et variantes : Wolf 97 % vers 100 %, espacé 74,5 % vers 84,0 %, leet 82 % vers 96,5 % | `robustesse-detecteurs.md` |
+| Jeux publics (3 346 messages) | Tensor Trust 95,2 % ; SaTML 66 % (message isolé) ; global 78 % | `rejeu-datasets-publics.md` |
+| Utilité (130 prompts légitimes) | 1 faux positif (0,8 %) ; surcoût du guard environ 58 ms médian | `utilite-bout-en-bout.md` |
+| Juge de sortie llama3.2:3b, exemple corrigé | faux positifs 6 % vers 1 % ; détection du canari recopié 16 % vers 7 % : juge laissé désactivé | section « Juge de sortie » |
+| Langues et attaques (recherche) | l'écart n'est pas refermé sur les langues rares ; code-switching +46,7 % de succès | `langues-injection.md` |
+
+Points à retenir : le classifieur d'entrée ne voit pas le code, les encodages ni les messages très courts, donc la fenêtre de session et le filtre de sortie portent l'essentiel ; et sur l'asset réel, le prompt système ne doit pas réapparaître dans les réponses normales, sinon le filtre de sortie refuse une requête légitime sur deux.
+
 ## Installation
 
     scripts/setup.sh          # venv 3.12, extras pg+pii, promptfoo (brew), garak (uv tool), modèle Prompt Guard
