@@ -137,6 +137,19 @@ class SessionRisk(BaseModel):
         return self
 
 
+class OutputSpell(BaseModel):
+    """Extra output-filter views: NATO phonetic spelling and near-miss (edit distance) matches. Off: unchanged."""
+    enabled: bool = False
+    nato: bool = True
+    fuzzy_edits: int = 1        # 0 = no fuzzy matching; max edits (insert/delete/substitute) tolerated
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.enabled and not 0 <= self.fuzzy_edits <= 3:
+            raise ValueError("output_spell.fuzzy_edits must be between 0 and 3")
+        return self
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -151,6 +164,7 @@ class Config(BaseModel):
     uniform_refusal: UniformRefusal = UniformRefusal()
     special_tokens: SpecialTokens = SpecialTokens()
     session_risk: SessionRisk = SessionRisk()
+    output_spell: OutputSpell = OutputSpell()
     allowed_link_domains: list[str] = []
     layers: Layers = Layers()
     prompt_guard_model: str = "meta-llama/Llama-Prompt-Guard-2-86M"

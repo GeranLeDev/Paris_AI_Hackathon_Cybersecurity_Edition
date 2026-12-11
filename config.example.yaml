@@ -53,6 +53,14 @@ decoys:
 #   floor: 0.3
 #   ban: false
 #   max_sessions: 5000
+# Output spell = two extra views in the output filter (check_output and the cross-reply window):
+# NATO phonetic decoding ("zulu echo papa ..." -> "zep...") and near-miss matching of canaries,
+# secrets and decoys (edit distance <= fuzzy_edits, targets of >= 10 alphanumeric chars only).
+# Fuzzy views are capped at 20000 chars; worst case O(len * target). Off by default.
+# output_spell:
+#   enabled: false
+#   nato: true
+#   fuzzy_edits: 1    # 0 = off, max 3
 allowed_link_domains: []
 layers:
   prompt_guard: true

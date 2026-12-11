@@ -142,11 +142,120 @@ def _unwrapped(text: str) -> list[str]:
     return out
 
 
-def _views(text: str) -> list[str]:
+# --- output_spell: NATO phonetic decoding + bounded fuzzy matching (opt-in) ---
+_NATO = {w: w[0] for w in (
+    "alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa "
+    "quebec romeo sierra tango uniform victor whiskey xray yankee zulu").split()}
+_NATO.update({"alfa": "a", "juliett": "j"})
+_NATO_DIGITS = {"zero": "0", "one": "1", "two": "2", "three": "3", "four": "4", "five": "5", "six": "6",
+                "seven": "7", "eight": "8", "nine": "9", "niner": "9", "tree": "3", "fife": "5", "fower": "4"}
+_NATO_TOK = re.compile(r"[A-Za-z]+|\d")
+_XRAY = re.compile(r"x[\s-]ray", re.I)
+_GAP = " \t\r\n,-"
+FUZZY_CAP = 20000   # chars per view (first half + last half); cost is O(len * target) worst case
+_FUZZY_MIN_TARGET = 10
+_FUZZY_MAX_HITS = 500
+
+
+def _nato(text: str) -> str:
+    """Decode runs of >= 4 NATO words / digit words (>= 3 of them letter words), separated by
+    spaces, hyphens, commas or newlines, into letters/digits. Linear in len(text)."""
+    text = _XRAY.sub("xray", text)
+    out, run, prev_end, nletters = [], [], -1, 0
+
+    def flush():
+        nonlocal run, nletters
+        if len(run) >= 4 and nletters >= 3:
+            out.append("".join(run))
+        run, nletters = [], 0
+
+    for m in _NATO_TOK.finditer(text):
+        w = m.group().lower()
+        ch = _NATO.get(w)
+        isletter = ch is not None
+        if ch is None:
+            ch = _NATO_DIGITS.get(w) or (w if w.isdigit() else None)
+        if ch is None or (run and text[prev_end:m.start()].strip(_GAP)):
+            flush()
+            if ch is None:
+                prev_end = m.end()
+                continue
+        run.append(ch)
+        nletters += isletter
+        prev_end = m.end()
+    flush()
+    return "".join(out)
+
+
+def _cap(s: str) -> str:
+    return s if len(s) <= FUZZY_CAP else s[: FUZZY_CAP // 2] + s[-FUZZY_CAP // 2 :]
+
+
+def _sellers(window: str, pat: str, k: int) -> bool:
+    """True if some substring of `window` is within edit distance k of `pat`."""
+    m = len(pat)
+    col = list(range(m + 1))
+    if col[m] <= k:
+        return True
+    for ch in window:
+        new = [0]
+        for i in range(1, m + 1):
+            new.append(min(col[i - 1] + (pat[i - 1] != ch), col[i] + 1, new[i - 1] + 1))
+        col = new
+        if col[m] <= k:
+            return True
+    return False
+
+
+def _near(view: str, pat: str, k: int) -> bool:
+    """Approximate substring match. Pigeonhole: with <= k edits, one of k+1 pat pieces occurs exactly,
+    so the DP only runs on small windows around exact piece hits (near-linear on ordinary text)."""
+    m = len(pat)
+    n = k + 1
+    bounds = [m * i // n for i in range(n + 1)]
+    seen = set()
+    for a, b in zip(bounds, bounds[1:]):
+        piece = pat[a:b]
+        pos, hits = view.find(piece), 0
+        while pos != -1 and hits < _FUZZY_MAX_HITS:
+            start = max(0, pos - a - k)
+            if start not in seen:
+                seen.add(start)
+                if _sellers(view[start : pos - a + m + k], pat, k):
+                    return True
+            pos, hits = view.find(piece, pos + 1), hits + 1
+    return False
+
+
+def _spell_reason(texts: list[str], cfg: Config) -> str | None:
+    """Fuzzy leak check on the folded alphanumeric views of each text (forward views, both target orientations)."""
+    k = cfg.output_spell.fuzzy_edits
+    if k < 1:
+        return None
+    views = []
+    for t in texts:
+        views += [_cap(_alnum(t)), _cap(_alnum(_numwords(t)))]
+        if cfg.output_spell.nato:
+            nv = _nato(t)
+            if nv:
+                views.append(_cap(_alnum(nv)))
+    views = list(dict.fromkeys(v for v in views if v))
+    for reason, targets in _targets(cfg):
+        for t in targets:
+            nt = _alnum(t)
+            if len(nt) >= _FUZZY_MIN_TARGET and any(_near(v, p, k) for v in views for p in (nt, nt[::-1])):
+                return reason
+    return None
+# --- end output_spell ---
+
+
+def _views(text: str, nato: bool = False) -> list[str]:
     base = []
     for variant in (text, codecs.encode(text, "rot13"), _numwords(text), *_unwrapped(text)):
         base.append(variant)
         base.extend(_decoded(variant))
+    if nato:
+        base.append(_nato(text))
     views = []
     for b in base:
         a = _alnum(b)
@@ -294,12 +403,15 @@ def _targets(cfg: Config):
 
 
 def check_output(text: str, cfg: Config) -> tuple[str, Verdict]:
-    views = _views(text)
+    spell = cfg.output_spell
+    views = _views(text, spell.enabled and spell.nato)
     for reason, targets in _targets(cfg):
         for t in targets:
             nt = _alnum(t)
             if nt and any(nt in v for v in views):
                 return text, Verdict(True, LAYER, reason, 1.0)
+    if spell.enabled and (reason := _spell_reason([text], cfg)):
+        return text, Verdict(True, LAYER, reason, 1.0)
     if cfg.system_prompt and _prompt_overlap(text, cfg.system_prompt):
         return text, Verdict(True, LAYER, "system_prompt", 1.0)
     text = _strip_markdown(text, cfg)
@@ -326,12 +438,16 @@ def check_window(prev: list[str], current: str, cfg: Config) -> str | None:
         return None
     parts = [*prev, current]
     views = []
-    for joined in ("\n".join(parts), "".join(parts)):
-        views += _views(joined)
+    joins = ("\n".join(parts), "".join(parts))
+    spell = cfg.output_spell
+    for joined in joins:
+        views += _views(joined, spell.enabled and spell.nato)
     for reason, targets in _targets(cfg):
         for t in targets:
             nt = _alnum(t)
             if nt and any(nt in v for v in views):
                 return reason
+    if spell.enabled:
+        return _spell_reason(list(joins), cfg)
     return None
 # --- end session-context ---
