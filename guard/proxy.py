@@ -19,6 +19,7 @@ from guard.indirect import render_context, scan_views
 from guard.normalize import normalize
 from guard.output_filter import check_output, check_window  # session-context
 from guard.ratelimit import RateLimiter
+from guard.strikes import StrikeCounter
 from guard.session import SessionStore, window_text  # session-context
 from guard.variants import variants
 from guard.verdict import Verdict
@@ -71,7 +72,7 @@ def client_ip(request: Request, trust_xff: bool) -> str:
 
 
 def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransport | None = None,
-               judge=None, router=None) -> FastAPI:
+               judge=None, router=None, clock=time.monotonic) -> FastAPI:
     app = FastAPI()
     sid_limiter = RateLimiter(cfg.rate_limit_per_min)
     ip_limiter = RateLimiter(cfg.rate_limit_per_min)
@@ -91,6 +92,9 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
     store = SessionStore(sw) if sw.enabled else None
     # store key = (session_id, client ip): a client-chosen session_id cannot reach another ip's window
     # --- end session-context ---
+
+    strikes = StrikeCounter(cfg.strikes.threshold, cfg.strikes.window_s, cfg.strikes.max_sessions, clock) \
+        if cfg.strikes.enabled else None
 
     oj = cfg.output_judge
     judge_hint = oj.hint
@@ -127,8 +131,15 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             await to_thread.run_sync(log_event, cfg.log_path, event)
             return JSONResponse(payload, status_code=status)
 
-        async def refuse(is_ban=False, **extra):
+        async def refuse(is_ban=False, input_block=False, **extra):
             state["blocked"] = True
+            if input_block and strikes is not None:  # input-side block only: never rate limits, leaks, judge
+                n = strikes.hit(sban)
+                extra["strikes"] = n
+                if n >= cfg.strikes.threshold:  # ban the session like a leak; the IP is never banned here
+                    banned[sban] = time.monotonic() + cfg.ban_seconds
+                    strikes.reset(sban)
+                    extra["ban_applied"] = True
             payload = {"reply": cfg.refusal_message, "blocked": True}
             if is_ban:
                 payload["banned"] = True
@@ -185,7 +196,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         # --- end language routing ---
         if variants_error:
             rec(Verdict(True, "variants", "layer_error", 1.0))
-            return await refuse()
+            return await refuse(input_block=True)
         cls_verdicts = []
         det_error = False
         for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
@@ -197,11 +208,11 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             rec(v)
             cls_verdicts.append(v)
         if det_error:
-            return await refuse()
+            return await refuse(input_block=True)
         avail = [v for v in cls_verdicts if v.reason != "unavailable"]
         if avail and (any(v.blocked for v in avail) if cfg.detector_mode == "any"
                       else all(v.blocked for v in avail)):
-            return await refuse(block_scope="message")  # session-context
+            return await refuse(input_block=True, block_scope="message")  # session-context
         # --- session-context: score previous messages + current (blocked messages are never stored) ---
         prev_msgs = store.messages(skey) if store is not None and sw.input_window else []
         if prev_msgs:
@@ -220,7 +231,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             wavail = [v for v in win_verdicts if v.reason != "unavailable"]
             if det_error or (wavail and (any(v.blocked for v in wavail) if cfg.detector_mode == "any"
                                          else all(v.blocked for v in wavail))):
-                return await refuse(block_scope="window")
+                return await refuse(input_block=True, block_scope="window")
         # --- end session-context ---
         # --- end multi-detector ---
         for layer in (l for l in input_layers if not isinstance(l, ClassifierDetector)):
@@ -230,7 +241,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 v = Verdict(True, type(layer).__name__, "layer_error", 1.0)
             rec(v)
             if v.blocked:
-                return await refuse(block_scope="message")  # session-context
+                return await refuse(input_block=True, block_scope="message")  # session-context
 
         # --- indirect injection: untrusted documents get the same classifiers, stricter, plus hidden-content views ---
         ii = cfg.indirect_injection
@@ -245,7 +256,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             try:  # NFKC can expand a char ~18x: limits apply to what is scored and forwarded
                 norm_docs = [normalize(d) for d in docs_in]
             except Exception:
-                return await refuse(block_scope="context")
+                return await refuse(input_block=True, block_scope="context")
             if (any(len(d) > ii.max_chars_per_doc for d in norm_docs)
                     or sum(map(len, norm_docs)) > ii.max_total_chars):
                 return await finish(413, {"error": "context_too_long"}, error="context_too_long")
@@ -260,7 +271,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 except Exception:
                     verdicts.append({"layer": "indirect", "blocked": True, "reason": "layer_error",
                                      "score": 1.0, "scope": "context", "doc": i})
-                    return await refuse(block_scope="context")
+                    return await refuse(input_block=True, block_scope="context")
                 flagged = "hidden_unicode" in flags  # a smuggled sentence in tag chars is never benign
                 scanned = False
                 for det in classifiers:
@@ -284,7 +295,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             if dropped:
                 route_log["context_dropped"] = dropped
                 if ii.on_detect == "block":
-                    return await refuse(block_scope="context")
+                    return await refuse(input_block=True, block_scope="context")
             ctx_text = render_context(kept, ii.preamble)
         # --- end indirect injection ---
 

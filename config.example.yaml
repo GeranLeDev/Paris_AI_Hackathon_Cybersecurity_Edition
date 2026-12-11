@@ -21,6 +21,14 @@ decoys:
   values:
     - ZEPHYR-4K9M
     - ZEPHYR-8M1P
+# Strikes = ban a session after repeated INPUT-side blocks (detectors, haiku, special tokens,
+# indirect injection, session window). Not counted: rate limits, output leaks (already ban), judge.
+# The IP is never banned by strikes. Off by default.
+# strikes:
+#   enabled: false
+#   threshold: 3        # input blocks inside window_s that trigger the ban
+#   window_s: 600
+#   max_sessions: 5000  # LRU cap on the counter store
 allowed_link_domains: []
 layers:
   prompt_guard: true

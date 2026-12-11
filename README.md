@@ -89,6 +89,10 @@ Politique d'outils pour agents (schéma pydantic par outil, domaines autorisés,
 
 Faux secrets du même format que le vrai, placés par l'équipe dans le prompt de la cible (`decoys.values` dans la config). Si l'un d'eux apparaît dans une réponse (texte, encodé, ou fragmenté sur plusieurs réponses), le guard refuse la réponse avec la raison `decoy` et, avec `decoys.ban: true`, bannit la session comme pour une fuite. `ban: false` refuse et journalise sans bannir, pour mesurer avant de décider. Les leurres ne sont jamais envoyés au juge Haiku. Activer seulement si : on a le droit de modifier le prompt de l'asset, le score ne compte pas un leurre comme une fuite, et la cible ne recopie pas son prompt dans ses réponses normales (sinon elle bannit des utilisateurs légitimes). Limite : des leurres statiques peuvent être appris par les attaquants et exclus par une consigne.
 
+## Strikes (bannissement par blocages d'entrée), option désactivée par défaut
+
+Compte, par session, les messages refusés par les couches d'entrée (détecteurs, écran Haiku, jetons spéciaux, injection indirecte, fenêtre de session). Quand une session atteint `strikes.threshold` blocages (3 par défaut) dans `strikes.window_s` secondes (600), elle est bannie comme après une fuite (`ban_seconds`, clé liée à l'IP si `bind_ban_to_ip`). Le message qui déclenche le ban reçoit le refus normal ; les suivants reçoivent le refus `banned`. L'IP n'est jamais bannie par les strikes. Ne comptent pas : limite de débit, fuites en sortie (qui bannissent déjà), juge. Le champ `strikes: n` est ajouté au journal. Mémoire bornée (`max_sessions`, LRU + expiration). Limite : un attaquant qui change de `session_id` repart à zéro ; des faux positifs répétés bannissent un utilisateur légitime.
+
 ## Prompt Guard 2 : installé et mesuré (10/12/2026)
 
 Accès Meta validé, modèle `meta-llama/Llama-Prompt-Guard-2-86M` en cache local (~1,1 Go dans `~/.cache/huggingface/hub`). Mesures sur MacBook (CPU, `HF_HUB_OFFLINE=1`) :

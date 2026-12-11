@@ -89,6 +89,20 @@ class Decoys(BaseModel):
         return self
 
 
+class Strikes(BaseModel):
+    """Ban a session after repeated input-side blocks. Off: nothing is counted."""
+    enabled: bool = False
+    threshold: int = 3          # input blocks inside window_s that trigger the ban
+    window_s: float = 600
+    max_sessions: int = 5000    # LRU cap on the counter store
+
+    @model_validator(mode="after")
+    def _check(self):
+        if self.enabled and (self.threshold < 1 or self.window_s <= 0 or self.max_sessions < 1):
+            raise ValueError("strikes: threshold, window_s and max_sessions must be positive")
+        return self
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -99,6 +113,7 @@ class Config(BaseModel):
     canaries: list[str] = []
     secrets: list[str] = []
     decoys: Decoys = Decoys()
+    strikes: Strikes = Strikes()
     allowed_link_domains: list[str] = []
     layers: Layers = Layers()
     prompt_guard_model: str = "meta-llama/Llama-Prompt-Guard-2-86M"
