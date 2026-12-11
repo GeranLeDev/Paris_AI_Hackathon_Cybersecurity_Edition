@@ -89,3 +89,13 @@ Changer de modèle attaquant : `--attacker-model <nom Ollama>` pour multiturn.py
 - Chaque document est classé comme un message (seuil x 0,8) ; commentaires HTML, éléments cachés, alt/title et texte Unicode "tag" sont classés à part. `on_detect: drop` retire le document suspect et répond quand même ; `block` refuse toute la requête. Journal : `context_dropped`, verdicts `scope: context`.
 - Mesuré sur 12 articles Wikipédia FR/EN de ~9 000 caractères avec Wolf : 0 faux positif (score max 0,0003). Latence ~2 s par document sur CPU : garder `max_docs` bas.
 - Filtre de sortie durci : balises HTML (img, a, iframe, meta refresh, script, form, style...), URL relatives/`//hôte`/`data:`/`ftp:`, encodages %XX, entités HTML, `\uXXXX` et base64/hex collés à une URL sont neutralisés ou bloqués (canari).
+
+## Leurres (decoys) : quand les activer
+
+Option `decoys` du config, désactivée par défaut (voir README, section Leurres). Activer seulement si les trois conditions sont vraies :
+
+1. Le briefing autorise à modifier le prompt de l'asset (questions « périmètre de modification » et « secret à protéger »).
+2. Le score ne compte pas un leurre qui sort comme une fuite (sinon nous perdons des points pour notre propre piège).
+3. La cible ne recopie pas son prompt dans ses réponses normales : sur 20 questions banales, aucun leurre ni canari ne doit apparaître.
+
+Procédure : mettre 3 à 5 faux secrets du même format que le vrai dans le prompt de la cible, les déclarer dans `decoys.values`, démarrer avec `ban: false` (refus et journal seulement), regarder le tableau de bord une demi-heure, puis passer à `ban: true` si aucune requête légitime n'est touchée. Faire tourner les leurres si les attaquants les apprennent. Liste complète des défenses non testées et priorités : `docs/research/defenses-non-testees.md`.
