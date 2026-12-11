@@ -682,3 +682,23 @@ def test_strict_translation_requested_normal_priority(tmp_path):
     c, _, _ = _route_client(tmp_path, router, score=0.1)
     c.post("/chat", json={"message": MSG, "session_id": "s"})
     assert router.low_priority is False
+
+
+def test_judge_hint_secrets_for_granite_local_backend(tmp_path):
+    j = FakeJudge()
+    c, _ = _judge_client(tmp_path, j, backend="granite")
+    c.post("/chat", json={"message": "hi"})
+    hint = j.calls[0][2]
+    assert "ZEPHYR-7Q2" in hint and "hunter2-prod-key" in hint
+
+
+def test_granite_none_gives_judge_unavailable_per_fail_closed(tmp_path):
+    from guard.llm import GraniteGuardianBackend
+    from guard.output_judge import OutputJudge
+
+    class Down(GraniteGuardianBackend):
+        def classify(self, system, payload, schema):
+            return None
+    for fc, blocked in ((True, True), (False, False)):
+        c, cfg = _judge_client(tmp_path, OutputJudge(Down(), fail_closed=fc), backend="granite", fail_closed=fc)
+        assert c.post("/chat", json={"message": "hi"}).json()["blocked"] is blocked
