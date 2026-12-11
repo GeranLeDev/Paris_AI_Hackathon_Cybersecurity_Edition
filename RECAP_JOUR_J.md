@@ -98,3 +98,4 @@ Outils : `scripts/watch.py` (tableau de bord), `scripts/calibrate.py` (seuils su
 3. Sur 20 questions banales : si un canari ou un leurre apparaît dans une réponse, **ne pas activer les leurres avec bannissement** et corriger le prompt avant.
 4. Passer `scripts/calibrate.py` sur quelques dizaines de vrais messages de l'arène avant de toucher aux seuils.
 5. Activer les options une par une, `ban: false` d'abord, tableau de bord ouvert ; geler à 12h30.
+6. .
