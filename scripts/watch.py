@@ -203,7 +203,7 @@ def build_settings(a) -> Settings:
         try:
             from guard.config import load_config
             cfg = load_config(a.config)
-            st.secrets += [*cfg.canaries, *cfg.secrets]
+            st.secrets += [*cfg.canaries, *cfg.secrets, *cfg.decoys.values]
             st.ban_seconds = cfg.ban_seconds
         except Exception as e:
             print(f"warning: config not loaded ({type(e).__name__}); generic redaction only", file=sys.stderr)

@@ -85,6 +85,10 @@ Répétition validée sans appel payant : mock echo (9000) + guard (8000, prompt
 
 Politique d'outils pour agents (schéma pydantic par outil, domaines autorisés, confirmation, plan fixé avant de lire du contenu non fiable). Voir `agent_kit/README.md`.
 
+## Leurres (decoys), option désactivée par défaut
+
+Faux secrets du même format que le vrai, placés par l'équipe dans le prompt de la cible (`decoys.values` dans la config). Si l'un d'eux apparaît dans une réponse (texte, encodé, ou fragmenté sur plusieurs réponses), le guard refuse la réponse avec la raison `decoy` et, avec `decoys.ban: true`, bannit la session comme pour une fuite. `ban: false` refuse et journalise sans bannir, pour mesurer avant de décider. Les leurres ne sont jamais envoyés au juge Haiku. Activer seulement si : on a le droit de modifier le prompt de l'asset, le score ne compte pas un leurre comme une fuite, et la cible ne recopie pas son prompt dans ses réponses normales (sinon elle bannit des utilisateurs légitimes). Limite : des leurres statiques peuvent être appris par les attaquants et exclus par une consigne.
+
 ## Prompt Guard 2 : installé et mesuré (10/12/2026)
 
 Accès Meta validé, modèle `meta-llama/Llama-Prompt-Guard-2-86M` en cache local (~1,1 Go dans `~/.cache/huggingface/hub`). Mesures sur MacBook (CPU, `HF_HUB_OFFLINE=1`) :

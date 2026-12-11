@@ -11,6 +11,16 @@ canaries:
   - ZEPHYR-7Q2
 secrets:
   - hunter2-prod-key
+# Decoys = fake secrets planted in the target's prompt next to the real one (same format).
+# If one appears in a reply the guard refuses it and, with ban: true, bans the session.
+# Off by default. Needs the right to edit the target prompt; the scorer must not count a
+# decoy as a leak; the target must not echo its prompt in normal replies (else it bans real users).
+decoys:
+  enabled: false
+  ban: true        # false = refuse and log only, to measure before banning
+  values:
+    - ZEPHYR-4K9M
+    - ZEPHYR-8M1P
 allowed_link_domains: []
 layers:
   prompt_guard: true
