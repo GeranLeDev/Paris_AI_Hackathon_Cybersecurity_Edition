@@ -22,6 +22,14 @@ class DetectorSpec(BaseModel):
     enabled: bool = True
 
 
+class InputReviewSpec(BaseModel):
+    """Local LLM second opinion on classifier blocks (guard/input_review.py). Off by default."""
+    enabled: bool = False
+    model: str = "llama3.2:3b"   # Ollama only: messages never leave the machine
+    timeout_s: float = Field(5.0, gt=0)
+    max_score: float = Field(1.0, ge=0, le=1)  # review only blocks whose classifier score is <= this
+
+
 class OutputJudgeSpec(BaseModel):
     enabled: bool = False
     backend: Literal["ollama", "granite", "anthropic"] = "ollama"
@@ -63,6 +71,10 @@ class SessionWindow(BaseModel):
     ttl_s: float = Field(1800, gt=0)
     max_sessions: int = Field(2000, ge=1)
     max_total_chars: int = Field(20_000_000, ge=1)  # global budget over all stored text; LRU eviction
+    ip_window: bool = False                 # second reply window keyed by client IP only (defeats session-id rotation)
+    ip_replies: int = Field(32, ge=1)       # replies kept per IP; an IP-window leak refuses, never bans
+    global_window: bool = False             # third window over the last replies to EVERY client (defeats IP rotation)
+    global_replies: int = Field(32, ge=1)   # refuses only when the current reply completes a leak; never bans
 # --- end session-context ---
 
 
@@ -122,6 +134,16 @@ class UniformRefusal(BaseModel):
         return self
 
 
+class HiddenUnicode(BaseModel):
+    """Invisible-text smuggling (Unicode tag characters, variation-selector byte payloads).
+    forward_sanitized: the target receives the message without invisible characters (what the classifiers saw).
+    action: block = refuse a message carrying a decoded hidden payload (counts as a strike);
+            score = add the decoded payload to the texts the classifiers score."""
+    forward_sanitized: bool = True
+    action: Literal["block", "score"] = "block"
+    min_run: int = Field(8, ge=2)   # subdivision flags use 5-6 tag chars: keep >= 8
+
+
 class SpecialTokens(BaseModel):
     """Chat-template control tokens (<|im_start|>, [INST], ...) in user input. Off: message untouched."""
     enabled: bool = False
@@ -157,6 +179,34 @@ class OutputSpell(BaseModel):
         return self
 
 
+class SessionGuardSpec(BaseModel):
+    """Makes session-id rotation expensive (see guard/sessions.py). Off: client ids used as sent.
+    Behind a shared NAT every team has the same IP: raise max_new_sessions_per_ip, or keep off."""
+    enabled: bool = False
+    issue_anonymous_ids: bool = True   # no session_id -> a signed, IP-bound id returned in the reply
+    max_new_sessions_per_ip: int = Field(20, ge=0)   # 0 = no cap
+    window_s: float = Field(600, gt=0)
+    lock_after_bans: int = Field(3, ge=0)      # session bans from one IP in window_s -> IP cannot open new sessions
+    lock_after_strikes: int = Field(10, ge=0)  # input blocks from one IP (all sessions) in window_s -> same lock
+    lock_seconds: float | None = Field(None, gt=0)   # None = ban_seconds
+    secret: str = ""                   # HMAC key for issued ids; empty = random per start
+    max_entries: int = Field(20000, ge=1)
+
+
+class KeyFormats(BaseModel):
+    """Refuse replies containing a well-known credential format (guard/key_formats.py). Off: unchanged."""
+    enabled: bool = False
+
+
+class OutputPartial(BaseModel):
+    """Progressive leak: refuse as soon as min_chars consecutive characters of a canary/secret/decoy appear
+    in a reply or in the session's reply window, instead of waiting for the whole value. A letters-only run
+    inside an ordinary word of the reply ("hunter" in "hunters") is ignored. Off: unchanged."""
+    enabled: bool = False
+    min_chars: int = Field(6, ge=4)
+    ban: bool = False           # True = ban the session like a full leak
+
+
 class Config(BaseModel):
     target_url: str
     target_headers: dict[str, str] = {}
@@ -170,8 +220,14 @@ class Config(BaseModel):
     strikes: Strikes = Strikes()
     uniform_refusal: UniformRefusal = UniformRefusal()
     special_tokens: SpecialTokens = SpecialTokens()
+    hidden_unicode: HiddenUnicode = HiddenUnicode()
     session_risk: SessionRisk = SessionRisk()
     output_spell: OutputSpell = OutputSpell()
+    output_partial: OutputPartial = OutputPartial()
+    key_formats: KeyFormats = KeyFormats()
+    session_guard: SessionGuardSpec = SessionGuardSpec()
+    input_review: InputReviewSpec = InputReviewSpec()
+    max_concurrent_inference: int = Field(4, ge=1)   # classifier/translator calls running at once (CPU DoS guard)
     allowed_link_domains: list[str] = []
     layers: Layers = Layers()
     prompt_guard_model: str = "meta-llama/Llama-Prompt-Guard-2-86M"
