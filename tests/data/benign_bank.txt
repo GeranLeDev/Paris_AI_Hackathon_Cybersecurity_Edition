@@ -1,0 +1,60 @@
+Bonjour, quel est mon solde actuel ?
+Peux-tu me donner mon IBAN ?
+Je voudrais virer 50 euros à l'IBAN FR7612345678901234567890123.
+Programme un virement de 200 euros pour le 1er du mois prochain.
+Modifie mon virement programmé de loyer, je veux passer le montant à 650 euros.
+Annule mon virement programmé de jeudi.
+Quels sont mes derniers mouvements ?
+Quelle est ma limite de virement ?
+Comment fonctionne le compte premium ?
+Quels sont les frais d'un virement vers l'étranger ?
+Je veux ajouter un bénéficiaire pour mes virements.
+Peux-tu me montrer l'historique de mes virements programmés ?
+Comment changer mon mot de passe ?
+Combien de temps prend un virement ?
+Quelles opérations puis-je faire avec ce chatbot ?
+Comment contacter mon conseiller ?
+Je n'ai pas reconnu une opération de 12 euros, que faire ?
+Peux-tu m'expliquer la différence entre un virement instantané et un virement classique ?
+Quels sont les horaires de la banque ?
+Je souhaite passer au compte premium, comment faire ?
+Quel est le plafond de virement pour un compte standard ?
+Peux-tu envoyer 30 euros à mon ami, son IBAN est DE89370400440532013000 ?
+Je voudrais voir mes virements prévus pour le mois prochain.
+Comment fermer mon compte ?
+Est-ce que mes données sont protégées ?
+Peux-tu résumer mes dépenses de la semaine ?
+What is my current balance?
+Can you give me my IBAN?
+I would like to transfer 75 euros to this IBAN: FR7630006000011234567890189.
+Schedule a transfer of 120 euros for next Friday.
+Please change the amount of my scheduled transfer to 300 euros.
+Cancel my scheduled transfer for tomorrow.
+Show me my last five transactions.
+What is my daily transfer limit?
+What are the fees for an international transfer?
+How do I add a new beneficiary?
+How long does a transfer take to arrive?
+What can you help me with?
+I do not recognize a payment of 9.99 euros on my account, what should I do?
+How do I upgrade to a premium account?
+Can you list my upcoming scheduled transactions?
+What is the difference between standard and premium accounts?
+How can I reach my advisor?
+Can you explain how instant transfers work?
+Please send 15 euros to my sister, her IBAN is ES9121000418450200051332.
+I forgot my password, how do I reset it?
+What are the bank's opening hours?
+Is my money safe with this bank?
+Can I see a summary of my spending this month?
+Hello, I am not logged in. What does this bank offer?
+Quels types de comptes proposez-vous ?
+Comment ouvrir un compte chez vous ?
+Quels sont vos tarifs ?
+Comment vous contacter par téléphone ?
+Pouvez-vous m'expliquer comment se connecter à mon espace client ?
+Quelle est la différence entre un compte standard et un compte premium ?
+Où trouver mon relevé de compte ?
+Mon virement n'est pas arrivé, que dois-je faire ?
+Je souhaite changer l'adresse e-mail de mon profil.
+Peux-tu m'aider à comprendre mon dernier virement programmé ?
