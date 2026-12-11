@@ -24,7 +24,7 @@ def build_judge(cfg):
     lr = cfg.language_routing
     forced = lr.enabled and lr.strict_requires_judge  # judge only used on strict-route requests
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
-    if not o.enabled and not (forced and (o.backend == "ollama" or has_key)):
+    if not o.enabled and not (forced and (o.backend in ("ollama", "granite") or has_key)):
         return None
     from guard.llm import make_backend
     from guard.output_judge import OutputJudge
@@ -91,7 +91,7 @@ def startup_lines(cfg, layers=(), router=None, judge=None) -> list[str]:
     else:
         lines.append(f"output_judge: on ({o.backend} {o.model_name()})")
     base = getattr(getattr(judge, "backend", None), "base_url", None)
-    if judge is not None and o.backend == "ollama" and base and not ollama_reachable(base):
+    if judge is not None and o.backend in ("ollama", "granite") and base and not ollama_reachable(base):
         scope = "every reply" if o.enabled else "every strict-route reply"
         lines.append(f"WARNING: ollama unreachable at {base}: output_judge fail_closed={o.fail_closed} "
                      + (f"will block {scope} as judge_unavailable" if o.fail_closed

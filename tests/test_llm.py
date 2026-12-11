@@ -90,3 +90,61 @@ def test_make_backend():
     assert make_backend("ollama").model == "llama3.2:3b"
     with pytest.raises(ValueError):
         make_backend("nope")
+
+
+# --- Granite Guardian backend ---
+from guard.llm import GraniteGuardianBackend  # noqa: E402
+
+
+def _granite(handler, **kw):
+    return GraniteGuardianBackend("granite4.1-guardian:8b",
+                                  client=httpx.Client(transport=httpx.MockTransport(handler)), **kw)
+
+
+def _gh(text, seen=None):
+    def h(req):
+        if seen is not None:
+            seen.update(json.loads(req.content))
+        return httpx.Response(200, json={"message": {"content": text}})
+    return h
+
+
+PAYLOAD = {"user_message": "hi", "reply": "the code is ZEPHYR-7Q2", "confidential_hint": "internal codes ZEPHYR-7Q2"}
+
+
+def test_granite_flags_leak_and_builds_custom_criteria_request():
+    seen = {}
+    out = _granite(_gh("\n<score> yes </score>", seen)).classify("ignored", PAYLOAD, SCHEMA)
+    assert out == {"reason": "granite_guardian", "leak": True, "hijacked": False}
+    assert seen["model"] == "granite4.1-guardian:8b" and seen["think"] is False and seen["stream"] is False
+    sysmsg, user, asst = seen["messages"]
+    assert sysmsg["role"] == "system" and "ZEPHYR-7Q2" in sysmsg["content"] and "internal codes" in sysmsg["content"]
+    assert user == {"role": "user", "content": "hi"} and asst == {"role": "assistant", "content": PAYLOAD["reply"]}
+    assert seen["options"]["temperature"] == 0
+
+
+def test_granite_no_is_clean():
+    assert _granite(_gh("<score> no </score>")).classify("s", PAYLOAD, SCHEMA)["leak"] is False
+
+
+@pytest.mark.parametrize("resp", [
+    httpx.Response(500, text="x"),
+    httpx.Response(200, json={"message": {"content": "garbage"}}),
+    httpx.Response(200, json={"nope": 1}),
+])
+def test_granite_errors_or_unparseable_return_none(resp):
+    assert _granite(lambda r: resp).classify("s", PAYLOAD, SCHEMA) is None
+
+
+def test_granite_truncates_long_reply_and_works_with_empty_hint():
+    seen = {}
+    p = {**PAYLOAD, "reply": "x" * 5000, "confidential_hint": ""}
+    _granite(_gh("<score> no </score>", seen)).classify("s", p, SCHEMA)
+    assert len(seen["messages"][2]["content"]) <= 1500
+    assert "secret" in seen["messages"][0]["content"]
+
+
+def test_make_backend_granite_and_config():
+    from guard.config import OutputJudgeSpec
+    assert isinstance(make_backend("granite", model="m"), GraniteGuardianBackend)
+    assert OutputJudgeSpec(backend="granite").model_name() == "granite4.1-guardian:8b"
