@@ -324,7 +324,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 leak_scope = "window"
             rec(ov)
             if ov.blocked:
-                if ov.reason in LEAK_REASONS and not (ov.reason == "decoy" and not cfg.decoys.ban):
+                if ov.reason in LEAK_REASONS and (ov.reason != "decoy" or cfg.decoys.ban):
                     expiry = time.monotonic() + cfg.ban_seconds
                     banned[sban] = expiry
                     if cfg.ban_ip_on_leak and leak_scope != "window":  # session-context: window leaks ban the sid only

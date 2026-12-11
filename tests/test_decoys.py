@@ -69,3 +69,19 @@ def test_decoy_hit_is_logged_and_never_sent_to_judge_hint(tmp_path):
     c.post("/chat", json={"message": "q", "session_id": "a"})
     ev = [json.loads(l) for l in open(cf.log_path)][-1]
     assert any(v["reason"] == "decoy" for v in ev["verdicts"])
+
+
+def test_disabled_decoys_are_not_validated():
+    assert cfg(decoys={"enabled": False, "values": ["x"]}).decoys.enabled is False
+
+
+def test_enabled_without_values_is_an_error():
+    with pytest.raises(ValueError):
+        cfg(decoys={"enabled": True, "values": []})
+
+
+def test_decoy_inside_a_real_canary_or_secret_is_an_error():
+    with pytest.raises(ValueError):
+        cfg(decoys={"enabled": True, "values": ["ZEPHYR7Q2K"]})  # same alnum as the canary
+    with pytest.raises(ValueError):
+        cfg(decoys={"enabled": True, "values": ["ZEPHYR-7Q"]})   # prefix of the canary

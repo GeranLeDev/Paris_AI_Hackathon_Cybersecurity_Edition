@@ -3,7 +3,7 @@ import re
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class Layers(BaseModel):
@@ -77,13 +77,16 @@ class Decoys(BaseModel):
     values: list[str] = []     # same format as the real secret; each needs >= 8 alphanumeric chars
     ban: bool = True           # False = refuse and log the hit only (measure before banning)
 
-    @field_validator("values")
-    @classmethod
-    def _decoy_length(cls, v: list[str]) -> list[str]:
-        for c in v:
+    @model_validator(mode="after")
+    def _check_values(self):
+        if not self.enabled:
+            return self  # off: values are ignored, not validated
+        if not self.values:
+            raise ValueError("decoys.enabled needs at least one value")
+        for c in self.values:
             if len(re.sub(r"[^A-Za-z0-9]", "", c)) < 8:
                 raise ValueError(f"decoy {c!r} needs at least 8 alphanumeric characters")
-        return v
+        return self
 
 
 class Config(BaseModel):
@@ -129,6 +132,16 @@ class Config(BaseModel):
         if len(set(names)) != len(names):
             raise ValueError("detector names must be unique")
         return v
+
+    @model_validator(mode="after")
+    def _decoys_not_real_secrets(self):
+        if self.decoys.enabled:
+            real = [re.sub(r"[^A-Za-z0-9]", "", x).lower() for x in [*self.canaries, *self.secrets]]
+            for d in self.decoys.values:
+                nd = re.sub(r"[^A-Za-z0-9]", "", d).lower()
+                if any(nd in r or r in nd for r in real if r):
+                    raise ValueError(f"decoy {d!r} overlaps a real canary or secret")
+        return self
 
     @field_validator("canaries")
     @classmethod
