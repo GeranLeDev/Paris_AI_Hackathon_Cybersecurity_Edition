@@ -357,12 +357,12 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             wl = None
             if store is not None:
                 try:
-                    wl = check_window(store.replies(skey), reply, cfg)
+                    wl = await to_thread.run_sync(check_window, store.replies(skey), reply, cfg)
                 except Exception:
                     wl = "layer_error"
             # --- end session-context ---
             try:
-                reply, ov = check_output(reply, cfg)
+                reply, ov = await to_thread.run_sync(check_output, reply, cfg)
             except Exception:
                 ov = Verdict(True, "output_filter", "layer_error", 1.0)
             if not ov.blocked and wl is not None:  # session-context
