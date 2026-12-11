@@ -105,3 +105,10 @@ def test_language_routing_and_variants_defaults():
     lr = c.language_routing
     assert lr.enabled and lr.allowed_languages == ["fr", "en"]
     assert lr.strict_translate and lr.strict_threshold_factor == 0.8 and lr.strict_requires_judge
+
+
+def test_granite_judge_default_timeout_is_longer_but_explicit_wins():
+    from guard.config import OutputJudgeSpec
+    assert OutputJudgeSpec(backend="granite").timeout_s == 15.0
+    assert OutputJudgeSpec(backend="granite", timeout_s=3.0).timeout_s == 3.0
+    assert OutputJudgeSpec(backend="ollama").timeout_s == 5.0

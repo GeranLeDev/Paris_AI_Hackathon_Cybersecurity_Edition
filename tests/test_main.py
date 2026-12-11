@@ -196,3 +196,36 @@ def test_torch_threads_applied():
     assert calls == []
     m.apply_torch_threads(cfg(torch_threads=2), torch_mod=T)
     assert calls == [2]
+
+
+def test_startup_warns_when_granite_model_not_pulled(monkeypatch):
+    monkeypatch.setattr(m, "ollama_reachable", lambda url, timeout=1.0: True)
+    monkeypatch.setattr(m, "ollama_has_model", lambda url, model, timeout=1.0: False)
+    c = cfg(output_judge={"enabled": True, "backend": "granite"})
+    lines = m.startup_lines(c, router=FakeRouter(True), judge=m.build_judge(c))
+    w = [l for l in lines if "not pulled" in l]
+    assert w and "granite4.1-guardian:8b" in w[0] and "ollama pull" in w[0]
+
+
+def test_startup_no_model_warning_when_present_or_unknown(monkeypatch):
+    monkeypatch.setattr(m, "ollama_reachable", lambda url, timeout=1.0: True)
+    c = cfg(output_judge={"enabled": True, "backend": "granite"})
+    for answer in (True, None):
+        monkeypatch.setattr(m, "ollama_has_model", lambda url, model, timeout=1.0, a=answer: a)
+        lines = m.startup_lines(c, router=FakeRouter(True), judge=m.build_judge(c))
+        assert not any("not pulled" in l for l in lines)
+
+
+def test_ollama_has_model_matching(monkeypatch):
+    import httpx
+
+    class R:
+        status_code = 200
+        def json(self):
+            return {"models": [{"name": "granite4.1-guardian:8b"}, {"name": "llama3.2:3b"}]}
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: R())
+    assert m.ollama_has_model("http://x", "granite4.1-guardian:8b") is True
+    assert m.ollama_has_model("http://x", "llama3.2") is True       # untagged name matches :latest/any tag
+    assert m.ollama_has_model("http://x", "qwen2.5:14b") is False
+    monkeypatch.setattr(httpx, "get", lambda *a, **k: (_ for _ in ()).throw(OSError("x")))
+    assert m.ollama_has_model("http://x", "llama3.2:3b") is None

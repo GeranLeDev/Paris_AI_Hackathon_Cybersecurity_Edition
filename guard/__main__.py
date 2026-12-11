@@ -41,6 +41,19 @@ def ollama_reachable(base_url: str, timeout: float = 1.0) -> bool:
         return False
 
 
+def ollama_has_model(base_url: str, model: str, timeout: float = 1.0) -> bool | None:
+    """True/False if Ollama lists the model (untagged name matches any tag), None if it cannot tell."""
+    import httpx
+    try:
+        r = httpx.get(base_url.rstrip("/") + "/api/tags", timeout=timeout)
+        names = [x.get("name", "") for x in r.json().get("models", [])]
+    except Exception:
+        return None
+    if ":" in model:
+        return model in names
+    return any(n == model or n.startswith(model + ":") for n in names)
+
+
 def apply_torch_threads(cfg, torch_mod=None) -> None:
     if cfg.torch_threads is None:
         return
@@ -91,11 +104,17 @@ def startup_lines(cfg, layers=(), router=None, judge=None) -> list[str]:
     else:
         lines.append(f"output_judge: on ({o.backend} {o.model_name()})")
     base = getattr(getattr(judge, "backend", None), "base_url", None)
-    if judge is not None and o.backend in ("ollama", "granite") and base and not ollama_reachable(base):
+    if judge is not None and o.backend in ("ollama", "granite") and base:
         scope = "every reply" if o.enabled else "every strict-route reply"
-        lines.append(f"WARNING: ollama unreachable at {base}: output_judge fail_closed={o.fail_closed} "
-                     + (f"will block {scope} as judge_unavailable" if o.fail_closed
-                        else "will let replies through unjudged"))
+        if not ollama_reachable(base):
+            lines.append(f"WARNING: ollama unreachable at {base}: output_judge fail_closed={o.fail_closed} "
+                         + (f"will block {scope} as judge_unavailable" if o.fail_closed
+                            else "will let replies through unjudged"))
+        elif ollama_has_model(base, o.model_name()) is False:
+            lines.append(f"WARNING: model {o.model_name()} not pulled (run: ollama pull {o.model_name()}): "
+                         f"output_judge fail_closed={o.fail_closed} "
+                         + (f"will block {scope} as judge_unavailable" if o.fail_closed
+                            else "will let replies through unjudged"))
     lines.append(f"input_variants: {'on' if cfg.input_variants else 'off'}")
     lr = cfg.language_routing
     if not lr.enabled:
