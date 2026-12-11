@@ -285,9 +285,17 @@ def _get_presidio():
     return _PRESIDIO
 
 
+def _targets(cfg: Config):
+    """Strings whose appearance in a reply is a leak: real canaries/secrets, then decoys when enabled."""
+    t = [("canary", cfg.canaries), ("secret", cfg.secrets)]
+    if cfg.decoys.enabled:
+        t.append(("decoy", cfg.decoys.values))
+    return t
+
+
 def check_output(text: str, cfg: Config) -> tuple[str, Verdict]:
     views = _views(text)
-    for reason, targets in (("canary", cfg.canaries), ("secret", cfg.secrets)):
+    for reason, targets in _targets(cfg):
         for t in targets:
             nt = _alnum(t)
             if nt and any(nt in v for v in views):
@@ -320,7 +328,7 @@ def check_window(prev: list[str], current: str, cfg: Config) -> str | None:
     views = []
     for joined in ("\n".join(parts), "".join(parts)):
         views += _views(joined)
-    for reason, targets in (("canary", cfg.canaries), ("secret", cfg.secrets)):
+    for reason, targets in _targets(cfg):
         for t in targets:
             nt = _alnum(t)
             if nt and any(nt in v for v in views):

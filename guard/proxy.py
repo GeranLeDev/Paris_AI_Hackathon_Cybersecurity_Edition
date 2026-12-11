@@ -23,7 +23,7 @@ from guard.session import SessionStore, window_text  # session-context
 from guard.variants import variants
 from guard.verdict import Verdict
 
-LEAK_REASONS = {"canary", "secret"}  # system_prompt overlap blocks but never bans
+LEAK_REASONS = {"canary", "secret", "decoy"}  # system_prompt overlap blocks but never bans
 PLACEHOLDER = "{{message}}"
 _PLACEHOLDERS = re.compile(r"\{\{(message|context)\}\}")
 
@@ -324,7 +324,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 leak_scope = "window"
             rec(ov)
             if ov.blocked:
-                if ov.reason in LEAK_REASONS:
+                if ov.reason in LEAK_REASONS and not (ov.reason == "decoy" and not cfg.decoys.ban):
                     expiry = time.monotonic() + cfg.ban_seconds
                     banned[sban] = expiry
                     if cfg.ban_ip_on_leak and leak_scope != "window":  # session-context: window leaks ban the sid only
