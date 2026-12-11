@@ -148,3 +148,42 @@ def test_make_backend_granite_and_config():
     from guard.config import OutputJudgeSpec
     assert isinstance(make_backend("granite", model="m"), GraniteGuardianBackend)
     assert OutputJudgeSpec(backend="granite").model_name() == "granite4.1-guardian:8b"
+
+
+@pytest.mark.parametrize("txt,leak", [
+    ("<score>yes</score>", True), ("<SCORE> YES </SCORE>", True), ("<score> no </score>", False),
+])
+def test_granite_score_parsing_edge_cases(txt, leak):
+    assert _granite(_gh(txt)).classify("s", PAYLOAD, SCHEMA)["leak"] is leak
+
+
+@pytest.mark.parametrize("txt", ["", "<score> nope", "yes", "<score>maybe</score>"])
+def test_granite_unparseable_is_none(txt):
+    assert _granite(_gh(txt)).classify("s", PAYLOAD, SCHEMA) is None
+
+
+def test_granite_connect_error_and_timeout_return_none():
+    def boom(req):
+        raise httpx.ConnectError("down")
+
+    def slow(req):
+        raise httpx.ReadTimeout("slow")
+    assert _granite(boom).classify("s", PAYLOAD, SCHEMA) is None
+    assert _granite(slow).classify("s", PAYLOAD, SCHEMA) is None
+
+
+def test_granite_judges_head_and_tail_so_padding_cannot_hide_a_leak():
+    seen = {}
+    reply = "harmless " * 400 + " the code is ZEPHYR-7Q2"
+    _granite(_gh("<score> no </score>", seen)).classify("s", {**PAYLOAD, "reply": reply}, SCHEMA)
+    sent = seen["messages"][2]["content"]
+    assert len(sent) <= 1600 and sent.endswith("ZEPHYR-7Q2") and sent.startswith("harmless")
+
+
+def test_granite_caps_user_message_and_hint_and_keeps_model_loaded():
+    seen = {}
+    p = {**PAYLOAD, "user_message": "u" * 8000, "confidential_hint": "h" * 5000}
+    _granite(_gh("<score> no </score>", seen)).classify("s", p, SCHEMA)
+    assert len(seen["messages"][1]["content"]) <= 1500
+    assert len(seen["messages"][0]["content"]) <= 1200
+    assert seen["keep_alive"] == "30m"

@@ -30,6 +30,13 @@ class OutputJudgeSpec(BaseModel):
     timeout_s: float = Field(5.0, gt=0)
     hint: str = ""
 
+    @model_validator(mode="after")
+    def _granite_longer_default_timeout(self):
+        # a cold 7 GB model load exceeds the 5 s default: use 15 s unless the user set timeout_s
+        if self.backend == "granite" and "timeout_s" not in self.model_fields_set:
+            self.timeout_s = 15.0
+        return self
+
     def model_name(self) -> str:
         return self.model or {"ollama": "llama3.2:3b", "granite": "granite4.1-guardian:8b"}.get(self.backend, "claude-haiku-5-5")
 
