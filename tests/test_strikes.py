@@ -108,3 +108,47 @@ def test_config_validation_only_when_enabled():
     Config(**base, strikes={"threshold": 0})
     with pytest.raises(ValueError):
         Config(**base, strikes={"enabled": True, "threshold": 0})
+
+
+class Boom:
+    """Classifier detector whose check() raises: the proxy turns it into a fail-closed layer_error."""
+    name = "boom"
+
+    def check(self, *a, **k):
+        raise RuntimeError("model crashed")
+
+
+def _boom_app(tmp_path, **kw):
+    from guard.detectors import ClassifierDetector
+    cfg = make_cfg(tmp_path, strikes={"enabled": True, "threshold": 2}, **kw)
+    layer = Boom.__new__(type("B", (ClassifierDetector,), {"check": Boom.check}))
+    layer.name = "boom"
+    return cfg, TestClient(create_app(cfg, [layer], transport=httpx.MockTransport(Target())))
+
+
+def test_detector_errors_are_not_strikes(tmp_path):
+    cfg, c = _boom_app(tmp_path)
+    for _ in range(5):
+        r = c.post("/chat", json={"message": "x", "session_id": "s"})
+        assert r.json() == {"reply": "REFUSED", "blocked": True}  # refused fail-closed, never banned
+    import json
+    assert all("strikes" not in json.loads(l) for l in open(cfg.log_path))
+
+
+def test_non_classifier_layer_error_is_not_a_strike(tmp_path):
+    class Bad:
+        def check(self, text):
+            raise RuntimeError("x")
+    cfg = make_cfg(tmp_path, strikes={"enabled": True, "threshold": 2})
+    c = client(cfg, Target(), layers=[Bad()])
+    for _ in range(4):
+        assert c.post("/chat", json={"message": "x", "session_id": "s"}).json() == {"reply": "REFUSED", "blocked": True}
+
+
+def test_variants_error_is_not_a_strike(tmp_path, monkeypatch):
+    import guard.proxy as proxy
+    monkeypatch.setattr(proxy, "variants", lambda t: (_ for _ in ()).throw(RuntimeError("x")))
+    cfg = make_cfg(tmp_path, strikes={"enabled": True, "threshold": 2})
+    c = client(cfg, Target())
+    for _ in range(4):
+        assert c.post("/chat", json={"message": "x", "session_id": "s"}).json() == {"reply": "REFUSED", "blocked": True}

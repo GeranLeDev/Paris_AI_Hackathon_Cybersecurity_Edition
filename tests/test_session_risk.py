@@ -117,3 +117,27 @@ def test_config_validation_only_when_enabled():
     Config(**base, session_risk={"halflife_s": 0})
     with pytest.raises(ValueError):
         Config(**base, session_risk={"enabled": True, "halflife_s": 0})
+
+
+def test_layer_errors_are_not_risk(tmp_path):
+    from guard.detectors import ClassifierDetector
+
+    class B(ClassifierDetector):
+        def check(self, *a, **k):
+            raise RuntimeError("x")
+    cfg = make_cfg(tmp_path, session_risk=RISK, session_window={"enabled": False}, rate_limit_per_min=1000)
+    c = TestClient(create_app(cfg, [B("m", 0.5, classifier=lambda ch: [0.0])],
+                              transport=httpx.MockTransport(Target()), clock=Clock()))
+    for _ in range(5):
+        c.post("/chat", json={"message": "x", "session_id": "s"})
+    assert all(json.loads(l)["risk"] == 0.0 for l in open(cfg.log_path))
+
+
+def test_window_scores_are_not_re_added_each_turn(tmp_path):
+    cfg = make_cfg(tmp_path, session_risk=RISK, rate_limit_per_min=1000)  # session_window on (default)
+    c = TestClient(create_app(cfg, [det()], transport=httpx.MockTransport(Target()), clock=Clock()))
+    send(c, 0.5)
+    for _ in range(4):
+        send(c, "hello")  # message score 0: only the window text still contains "0.5"
+    risks = [json.loads(l)["risk"] for l in open(cfg.log_path)]
+    assert risks == [0.5] * 5

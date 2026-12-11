@@ -229,7 +229,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         # --- end language routing ---
         if variants_error:
             rec(Verdict(True, "variants", "layer_error", 1.0))
-            return await refuse(input_block=True)
+            return await refuse()  # our own failure: never a strike
         cls_verdicts = []
         det_error = False
         for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
@@ -239,10 +239,11 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 v = Verdict(True, det.name, "layer_error", 1.0)
                 det_error = True  # fail closed in any AND all mode
             rec(v)
-            risk_scores.append(v.score)
+            if v.reason != "layer_error":  # a fail-closed error is not evidence about the user
+                risk_scores.append(v.score)
             cls_verdicts.append(v)
         if det_error:
-            return await refuse(input_block=True)
+            return await refuse()
         avail = [v for v in cls_verdicts if v.reason != "unavailable"]
         if avail and (any(v.blocked for v in avail) if cfg.detector_mode == "any"
                       else all(v.blocked for v in avail)):
@@ -261,12 +262,11 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                     det_error = True
                 verdicts.append({"layer": v.layer, "blocked": v.blocked, "reason": v.reason,
                                  "score": v.score, "scope": "window"})
-                risk_scores.append(v.score)
                 win_verdicts.append(v)
             wavail = [v for v in win_verdicts if v.reason != "unavailable"]
             if det_error or (wavail and (any(v.blocked for v in wavail) if cfg.detector_mode == "any"
                                          else all(v.blocked for v in wavail))):
-                return await refuse(input_block=True, block_scope="window")
+                return await refuse(input_block=not det_error, block_scope="window")
         # --- end session-context ---
         # --- end multi-detector ---
         for layer in (l for l in input_layers if not isinstance(l, ClassifierDetector)):
@@ -276,7 +276,8 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 v = Verdict(True, type(layer).__name__, "layer_error", 1.0)
             rec(v)
             if v.blocked:
-                return await refuse(input_block=True, block_scope="message")  # session-context
+                return await refuse(input_block=v.reason not in ("layer_error", "screen_unavailable"),
+                                    block_scope="message")  # session-context
 
         # --- indirect injection: untrusted documents get the same classifiers, stricter, plus hidden-content views ---
         ii = cfg.indirect_injection
@@ -291,12 +292,13 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             try:  # NFKC can expand a char ~18x: limits apply to what is scored and forwarded
                 norm_docs = [normalize(d) for d in docs_in]
             except Exception:
-                return await refuse(input_block=True, block_scope="context")
+                return await refuse(block_scope="context")
             if (any(len(d) > ii.max_chars_per_doc for d in norm_docs)
                     or sum(map(len, norm_docs)) > ii.max_total_chars):
                 return await finish(413, {"error": "context_too_long"}, error="context_too_long")
             classifiers = [l for l in input_layers if isinstance(l, ClassifierDetector)]
             kept, dropped = [], []
+            ctx_failed = False  # scanner error / unscanned doc: availability problem, not a strike
             for i, (doc, dtext) in enumerate(zip(docs_in, norm_docs)):
                 try:  # linear scans, still off the event loop
                     hidden, flags = await to_thread.run_sync(scan_views, doc)
@@ -306,7 +308,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 except Exception:
                     verdicts.append({"layer": "indirect", "blocked": True, "reason": "layer_error",
                                      "score": 1.0, "scope": "context", "doc": i})
-                    return await refuse(input_block=True, block_scope="context")
+                    return await refuse(block_scope="context")
                 flagged = "hidden_unicode" in flags  # a smuggled sentence in tag chars is never benign
                 scanned = False
                 for det in classifiers:
@@ -315,6 +317,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                                                            factor=ii.threshold_factor))
                     except Exception:
                         v = Verdict(True, det.name, "layer_error", 1.0)
+                        ctx_failed = True
                     verdicts.append({"layer": v.layer, "blocked": v.blocked, "reason": v.reason,
                                      "score": v.score, "scope": "context", "doc": i})
                     flagged = flagged or v.blocked
@@ -322,7 +325,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 if not scanned:  # no classifier, or all unavailable: an unscanned document is not trusted
                     verdicts.append({"layer": "indirect", "blocked": True, "reason": "unscanned",
                                      "score": 1.0, "scope": "context", "doc": i})
-                    flagged = True
+                    flagged = ctx_failed = True
                 if flagged:
                     dropped.append(i)
                 else:
@@ -330,7 +333,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             if dropped:
                 route_log["context_dropped"] = dropped
                 if ii.on_detect == "block":
-                    return await refuse(input_block=True, block_scope="context")
+                    return await refuse(input_block=not ctx_failed, block_scope="context")
             ctx_text = render_context(kept, ii.preamble)
         # --- end indirect injection ---
 
