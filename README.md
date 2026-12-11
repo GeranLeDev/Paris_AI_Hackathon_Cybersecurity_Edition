@@ -122,11 +122,14 @@ Le jour J, lancer le guard avec `HF_HUB_OFFLINE=1` pour ne rien télécharger su
 
 ## Juge de sortie LLM (local ou Haiku) et cible Ollama
 
-`guard/llm.py` (backends `OllamaBackend` / `AnthropicBackend`, `make_backend`) et `guard/output_judge.py` (`OutputJudge`, couche `output_judge`, bloque si `leak` ou `hijacked`). Branché dans le proxy après le filtre de sortie déterministe, seulement si celui-ci n'a pas déjà bloqué. Config :
+**Backend `granite` (option, 11/12/2026)** : IBM Granite Guardian 4.1 via Ollama (`ollama pull granite4.1-guardian:8b`, 6,9 Go, anglais seulement, environ 7 Go de mémoire, environ 1 s par réponse). Il reçoit un critère personnalisé construit à partir de `hint` (canaris et secrets inclus, il est local) et répond oui ou non. Mesure sur 60 réponses (30 propres, 30 avec fuite) : 0 faux positif ; détection 20 % avec un indice générique, 53 % avec un indice qui nomme le secret ; llama3.2:3b après correction : 1 % de faux positifs et 7 % de détection. Il faut que `hint` nomme le secret ; régler `timeout_s: 15` (chargement à froid) et `fail_closed: false`. Reste une option : le filtre de sortie déterministe est la vraie protection.
+
+
+`guard/llm.py` (backends `OllamaBackend` / `GraniteGuardianBackend` / `AnthropicBackend`, `make_backend`) et `guard/output_judge.py` (`OutputJudge`, couche `output_judge`, bloque si `leak` ou `hijacked`). Branché dans le proxy après le filtre de sortie déterministe, seulement si celui-ci n'a pas déjà bloqué. Config :
 
     output_judge:
       enabled: false
-      backend: ollama        # ollama | anthropic
+      backend: ollama        # ollama | granite | anthropic
       model: llama3.2:3b     # défaut ; claude-haiku-5-5 pour anthropic
       fail_closed: true      # juge en erreur/timeout = réponse bloquée ("judge_unavailable")
       timeout_s: 5.0         # timeout dur autour du juge
