@@ -4,3 +4,7 @@ logs/
 .env
 __pycache__/
 *.egg-info/
+
+# team sheet secrets (never commit)
+bank/secrets/
+bank/.env
