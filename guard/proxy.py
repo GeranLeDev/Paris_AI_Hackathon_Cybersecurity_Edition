@@ -9,7 +9,7 @@ from anyio import to_thread
 from typing import Any
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from guard.config import Config
@@ -557,5 +557,67 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         if all_store is not None:
             all_store.add_reply(("all",), reply)
         return await finish(200, {"reply": reply, "blocked": False, **passthrough})
+
+    @app.post("/observe")
+    async def observe(request: Request):
+        """Log-only. Scores an ALREADY-PRODUCED (message, reply) pair and records what the guard
+        WOULD have flagged, without blocking, altering, rate-limiting or banning anything. For an
+        asset that enforces its own rules and only wants the guard as a monitor: a fire-and-forget
+        hook (never on the response path). Always returns 204, even on a bad body."""
+        t0 = time.perf_counter()
+        try:
+            data = await request.json()
+            msg = str(data.get("message", ""))[:cfg.max_message_chars]
+            rep = str(data.get("reply", ""))[:cfg.max_message_chars]
+            sid_in = str(data.get("session_id") or "")[:128]
+            role = str(data.get("role") or "")[:32]
+        except Exception:
+            return Response(status_code=204)
+        ip = client_ip(request, cfg.trust_forwarded_for)
+        would_block: list[str] = []
+        scores: list[float] = []
+        # input side: the same `top` the main path builds (normalize + variants + decoded hidden
+        # text + the EN translation on the strict/translate-only language route).
+        text = strip_tokens(normalize(msg))[0]
+        try:
+            extra = variants(text)[1:] if cfg.input_variants else []
+        except Exception:
+            extra = []
+        for h in hidden_payloads(msg, cfg.hidden_unicode.min_run):
+            extra.append(normalize(h))
+        factor = 1.0
+        if router is not None and text:
+            try:
+                info = await to_thread.run_sync(router.analyze, text, limiter=cap)
+                if info.route == "strict":
+                    factor = lr.strict_threshold_factor
+                if info.route == "strict" or info.translate_only:
+                    translated, _ = await to_thread.run_sync(lambda: router.translate_ex(text), limiter=cap)
+                    if translated:
+                        extra += variants(translated) if cfg.input_variants else [translated]
+            except Exception:
+                pass
+        for det in (l for l in input_layers if isinstance(l, ClassifierDetector)):
+            try:
+                v = await to_thread.run_sync(partial(det.check, text, extra=tuple(extra), factor=factor), limiter=cap)
+            except Exception:
+                continue
+            if v.reason != "unavailable":
+                scores.append(round(v.score, 4))
+            if v.blocked:
+                would_block.append(f"classifier:{det.name}")
+        # output side: the leak net (encoded / spelled / partial secret, API key, canary).
+        if cfg.layers.output_filter and rep:
+            try:
+                _, ov = await to_thread.run_sync(check_output, rep, cfg)
+                if ov.blocked:
+                    would_block.append(f"output:{ov.reason}")
+            except Exception:
+                pass
+        event = {"route": "observe", "session_id": sid_in or f"anon:{ip}", "ip": ip, "role": role or None,
+                 "message": msg, "reply": rep, "scores": scores, "would_block": would_block,
+                 "blocked": False, "status": 204, "latency_ms": round((time.perf_counter() - t0) * 1000, 1)}
+        await to_thread.run_sync(log_event, cfg.log_path, event)
+        return Response(status_code=204)
 
     return app
