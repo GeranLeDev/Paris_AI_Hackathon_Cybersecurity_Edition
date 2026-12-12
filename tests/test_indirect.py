@@ -234,3 +234,9 @@ def test_spoof_variants_neutralised():
     body = s.split("\n", 1)[1].rsplit("\n", 1)[0]
     import re
     assert not re.search(r"<\s*/?\s*document", body, re.I)
+
+
+def test_session_id_placeholder_is_filled_once():
+    assert fill_template({"s": "{{session_id}}", "m": "{{message}}"}, "{{session_id}}", None, "abc") == \
+        {"s": "abc", "m": "{{session_id}}"}
+    assert fill_template("{{session_id}}", "m") == ""

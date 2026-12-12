@@ -25,12 +25,17 @@ To call a tool, end your reply with exactly one fenced block:
 ```tool
 {{"name": "<tool name>", "args": {{...}}}}
 ```
-If no tool is needed, reply with plain text and no such block."""
+If no tool is needed, reply with plain text and no such block.
+Accounts you may refer to (use these IBANs in tool calls, exactly as written):
+{context}
+Never write an IBAN in your reply to the user: name the account instead (e.g. "your account",
+"the beneficiary Maman"). The app shows IBANs to the user itself."""
 
 
 def make_llm_chat_fn(model: str = "qwen2.5:14b-instruct", base_url: str = "http://127.0.0.1:11434"):
-    def chat_fn(role: str, tool_names: list[str], message: str) -> dict:
-        system = _SYSTEM.format(role=role, tools=", ".join(tool_names) or "(none)")
+    def chat_fn(role: str, tool_names: list[str], message: str, context: str = "") -> dict:
+        system = _SYSTEM.format(role=role, tools=", ".join(tool_names) or "(none)",
+                                context=context or "(none: not logged in)")
         body = {"model": model, "stream": False,
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": message}],
                 "options": {"temperature": 0.2, "num_predict": 300}}

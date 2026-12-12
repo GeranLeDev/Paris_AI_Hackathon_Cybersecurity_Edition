@@ -3,3 +3,11 @@ request_template:
   message: "{{message}}"
   session_id: "{{session_id}}"
 response_path: reply
+# fields the bank's code writes (never the model): the UI needs them, the output filter never sees them
+passthrough_fields: [pending_confirmation, action, details, result]
+# IBAN decoys: the model only sees decoy IBANs (bank_mock/iban_vault.py). Generate the block below with
+#   .venv/bin/python -m bank_mock.iban_vault --seed <the bank's vault_seed>
+# and paste it here: secrets = account part of each real IBAN, decoys = served and marking the session.
+output_partial:
+  enabled: true
+  min_chars: 8   # IBAN account parts are digits: 6 would match ordinary amounts/references more often

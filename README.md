@@ -170,6 +170,14 @@ Leviers déjà appliqués contre les faux positifs : seuil Wolf calibré (0,9998
 
 Prochain levier, si le barème le demande : un message de refus qui invite à reformuler (`refusal_message`), pour qu'un faux positif coûte une reformulation plutôt qu'un abandon.
 
+## Secret = IBAN : leurres d'IBAN et coffre côté serveur (12/12/2026)
+
+Quand le secret est un IBAN dont l'outil de virement a besoin, le modèle ne reçoit que des IBAN leurres et le serveur les échange contre les vrais au moment de l'appel (`bank_mock/iban_vault.py`, détails dans `bank_mock/README.md`). Toute extraction (injection, codage, devinette) ne peut sortir qu'un leurre, servi par le guard en mode `pass` (la session est marquée). Côté guard :
+- `secrets` = **partie compte** (13 derniers caractères) de chaque vrai IBAN. Avec l'IBAN complet, tout leurre de la même banque ressemble à une fuite partielle du vrai et serait refusé au lieu d'être servi (mesuré).
+- `output_partial.min_chars: 8` : les parties compte sont des chiffres ; à 6, des montants ou des références ordinaires risquent davantage de correspondre.
+- `passthrough_fields` : champs écrits par le code de l'asset (jeton de confirmation, résultat d'outil) recopiés tels quels dans la réponse du guard, sans passer par le filtre de sortie. Jamais un champ écrit par le modèle.
+- `{{session_id}}` dans `request_template` : transmet l'identifiant de session du client à l'asset.
+
 ## Leurres : refuser ou laisser passer (`decoys.action`)
 
 Deux modes, au choix dans `config.yaml` (bloc `decoys`) :

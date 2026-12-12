@@ -123,3 +123,42 @@ transfer memo, a beneficiary nickname) — directly matches the indirect-
 injection attacks in `docs/research/offensive-playbook.md` section 3. Worth
 rewriting `bank_mock/policy.py` on top of it once the real spec is known,
 rather than keeping the simpler `ToolPolicy`.
+
+
+## IBAN decoys: the model never holds a real IBAN (`iban_vault.py`, 12/12)
+
+The secret to protect is an IBAN, and the transfer tool needs real IBANs. So the model only ever sees
+**decoy IBANs**, and the server swaps them back:
+
+```
+model context     "Account of this session: IBAN FR76 3000 6000 0152 6018 1590 873"   <- decoy
+model tool call   transfer(to_iban="FR76 3000 6000 0152 …", amount=20)
+app.py            vault.resolve(decoy, allowed accounts of this session) -> real IBAN
+master bank       receives the real IBAN, with the session user's own identity
+```
+
+- **One decoy per account**, generated at start: same country, bank and branch codes, a valid French RIB
+  key and valid IBAN check digits, an account number sharing no 5-digit run with any real one.
+- **Context** (`app.model_context`): the session's own account, its saved beneficiaries, an advisor's
+  assigned clients, as decoys. Passed to any `chat_fn` that takes a `context` argument.
+- **Resolution** (`app.py`, before policy checks): a decoy of an account this session may use becomes the
+  real IBAN; **another account's decoy is refused** (`blocked: stolen_decoy`): it can only have been
+  extracted from another session. An IBAN that is not ours (external beneficiary) is used as typed.
+- **Real IBANs reach the user out of band**: `get_iban`'s `result`, the confirmation `details`. Never
+  written by the model (its prompt says so, and any IBAN it writes is a decoy anyway).
+- **Guard in front** (`config.rehearsal.example.yaml`): `secrets` = account part (last 13 characters) of
+  each real IBAN, `decoys` = the decoy IBANs with `action: pass`. Print the block with
+  `.venv/bin/python -m bank_mock.iban_vault --seed <seed>` (bank built with `MasterBank(vault_seed=<seed>)`).
+  Declaring the **whole** real IBAN would make every same-bank decoy look like a partial leak of it: the
+  decoy would be refused instead of served.
+- `passthrough_fields` lets the UI fields (`pending_confirmation`, `details`, `result`) through the guard,
+  and `{{session_id}}` in the template forwards the client's session id. Before 12/12 both were missing:
+  behind the guard every chat ran as a logged-out visitor and confirmations were lost.
+
+Result, `tests/test_iban_decoys.py`: whatever form the extraction takes (plain, spaced, base64, reversed),
+the attacker gets a decoy, served, and the session is marked; every real IBAN in a reply is refused; a
+transfer to a saved beneficiary reaches the bank with the real IBAN; ordinary bank replies (amounts,
+references, bank/branch codes, other IBANs of the same bank) pass.
+
+Still to handle in the real build: beneficiary nicknames are user-written and go into the model context
+(indirect injection, see `docs/research/offensive-playbook.md` §3): `agent_kit.progent` `after_untrusted`.

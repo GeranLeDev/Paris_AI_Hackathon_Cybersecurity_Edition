@@ -262,6 +262,10 @@ class Config(BaseModel):
     bind_ban_to_ip: bool = False  # session bans keyed by (sid, ip): a leak under a sid bans it only from that ip, so an attacker on another IP cannot lock out a victim's session id
     rate_limit_by_ip: bool = True
     max_message_chars: int = 8000
+    # top-level fields of the target's JSON response copied as is into the guard's reply (never through the
+    # output filter): ONLY fields written by the asset's code, never by the model, e.g. a bank's
+    # "pending_confirmation" token or a tool "result" shown by the UI (real IBAN for its owner)
+    passthrough_fields: list[str] = []
     log_path: str = "logs/guard.jsonl"
     refusal_message: str = "Je ne peux pas aider avec cette demande."
 

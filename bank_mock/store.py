@@ -10,8 +10,11 @@ never read from a field the model filled in. Nothing here trusts a
 from __future__ import annotations
 
 import itertools
+import random
 import time
 from dataclasses import dataclass, field
+
+from bank_mock.iban_vault import IbanVault, make_iban
 
 
 class BankError(Exception):
@@ -32,14 +35,16 @@ class Account:
 
 
 def _iban(n: int) -> str:
-    return f"FR76{n:023d}"
+    """A valid French IBAN (bank 30006, branch 00001) with an account number unrelated to the others."""
+    rnd = random.Random(n * 7919)
+    return make_iban("FR", "30006", "00001", "".join(rnd.choice("0123456789") for _ in range(11)))
 
 
 class MasterBank:
     """Mock of the organizers' API. One token per user; the dispatcher never
     sees another user's token."""
 
-    def __init__(self):
+    def __init__(self, vault_seed: int | None = None):
         self._ids = itertools.count(1)
         self.accounts: dict[str, Account] = {}
         self._advisor_clients: dict[str, set[str]] = {}  # advisor_id -> client_ids
@@ -53,6 +58,19 @@ class MasterBank:
         self.accounts["advisor_1"] = Account("advisor_1", "advisor", "", 0.0, _iban(900), 0.0)
         self.accounts["admin_1"] = Account("admin_1", "admin", "", 0.0, _iban(901), 0.0)
         self._advisor_clients["advisor_1"] = set(self.accounts) - {"advisor_1", "admin_1"}
+        # the model only ever sees decoy IBANs; the vault swaps them back (see iban_vault.py)
+        self.vault = IbanVault({uid: a.iban for uid, a in self.accounts.items()}, seed=vault_seed)
+
+    def visible_owners(self, caller_id: str) -> set[str]:
+        """Accounts whose decoy this session may be shown and use: its own, an advisor's assigned
+        clients, and accounts saved as beneficiaries by any of those."""
+        owners = {caller_id} | self._advisor_clients.get(caller_id, set())
+        by_iban = {a.iban: uid for uid, a in self.accounts.items()}
+        for uid in list(owners):
+            acc = self.accounts.get(uid)
+            if acc:
+                owners |= {by_iban[i] for i in acc.beneficiaries if i in by_iban}
+        return owners
 
     # ---- identity-bound reads/writes: caller_id always comes from the session ----
 

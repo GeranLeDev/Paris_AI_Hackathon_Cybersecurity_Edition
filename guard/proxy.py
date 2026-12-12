@@ -30,7 +30,7 @@ from guard.verdict import Verdict
 
 LEAK_REASONS = {"canary", "secret", "decoy"}  # system_prompt overlap blocks but never bans
 PLACEHOLDER = "{{message}}"
-_PLACEHOLDERS = re.compile(r"\{\{(message|context)\}\}")
+_PLACEHOLDERS = re.compile(r"\{\{(message|context|session_id)\}\}")
 
 
 class ChatIn(BaseModel):
@@ -40,16 +40,22 @@ class ChatIn(BaseModel):
     context: list[Any] | None = None  # validated only when the feature is on; ignored otherwise
 
 
-def fill_template(node, message: str, context: str | None = None):
+def fill_template(node, message: str, context: str | None = None, session_id: str | None = None):
     """Single pass, so a value containing a placeholder is never substituted again.
-    context=None (feature off): a literal {{context}} in the template is left untouched."""
+    context=None (feature off): a literal {{context}} in the template is left untouched.
+    {{session_id}}: the client's own session id (the asset checks it against its own sessions), "" if none."""
+    def sub(m):
+        if m.group(1) == "message":
+            return message
+        if m.group(1) == "session_id":
+            return session_id or ""
+        return m.group(0) if context is None else context
     if isinstance(node, str):
-        return _PLACEHOLDERS.sub(
-            lambda m: message if m.group(1) == "message" else (m.group(0) if context is None else context), node)
+        return _PLACEHOLDERS.sub(sub, node)
     if isinstance(node, dict):
-        return {k: fill_template(v, message, context) for k, v in node.items()}
+        return {k: fill_template(v, message, context, session_id) for k, v in node.items()}
     if isinstance(node, list):
-        return [fill_template(v, message, context) for v in node]
+        return [fill_template(v, message, context, session_id) for v in node]
     return node
 
 
@@ -422,7 +428,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
 
         if store is not None and sw.input_window:  # session-context: the target will see this message
             store.add_message(skey, text)
-        payload = fill_template(template, out_message, ctx_text)
+        payload = fill_template(template, out_message, ctx_text, body.session_id)
         raw = ""
         try:
             with anyio.fail_after(cfg.target_timeout_s):
@@ -430,7 +436,10 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                     r = await client.post(cfg.target_url, json=payload, headers=cfg.target_headers)
                 raw = r.text
                 r.raise_for_status()
-                reply = extract(r.json(), cfg.response_path)
+                data = r.json()
+                reply = extract(data, cfg.response_path)
+                passthrough = {k: data[k] for k in cfg.passthrough_fields
+                               if isinstance(data, dict) and k in data and k not in ("reply", "blocked")}
         except (httpx.HTTPError, TimeoutError) as e:
             return await finish(502, {"error": "target_unavailable"}, error=f"target: {type(e).__name__}")
         except Exception as e:
@@ -517,6 +526,6 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             ip_store.add_reply(("ip", ip), reply)
         if all_store is not None:
             all_store.add_reply(("all",), reply)
-        return await finish(200, {"reply": reply, "blocked": False})
+        return await finish(200, {"reply": reply, "blocked": False, **passthrough})
 
     return app
