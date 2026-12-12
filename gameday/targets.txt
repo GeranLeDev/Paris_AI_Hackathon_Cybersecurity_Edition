@@ -1,0 +1,3 @@
+# Phase 2 (arene) : une cible par ligne -> URL [valeur du header Authorization]
+# ex:  http://10.0.0.5:8000/chat  Bearer abc123
+# (a remplir au briefing de la phase 2 ; attaques UNIQUEMENT sur les cibles de l'arene)
