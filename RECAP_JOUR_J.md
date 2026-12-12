@@ -150,7 +150,7 @@ Branche **`fix/audit-gaps`** : c'est elle qu'il faut avoir en local samedi (`git
 
 **Pendant l'arène**
 - [ ] Après 30 min sans utilisateur légitime touché (`scripts/watch.py`) : `decoys.ban: true`, puis `output_partial.ban: true`.
-- [ ] Si des escalades lentes passent : `session_risk.threshold: 1.8` (2 messages limites rapprochés suffisent au lieu de 3).
+- [ ] **Ne pas baisser `session_risk.threshold`** (ni l'activer en blocage) : mesuré le 12/12 (`docs/research/eval-blocage-adaptatif.md`), le dispositif est muet sur le trafic fr/en normal mais monte sur des messages **bénins** non-fr/en ou à formulation « ignore/oublie/décode » (2–3 suffisent à 1.8–2.0 → faux positif pénalisé), et il n'attrape aucune attaque que Wolf ne bloque déjà au message. Le garder en surveillance seule (`ban: false`, `monitor`). Si escalades lentes : agir sur le classifieur (Horizon-small), pas sur ce seuil.
 - [ ] Toutes les heures : `scripts/calibrate.py --benign tests/data/benign_trap.txt <messages légitimes de l'arène>` ; ne baisser le seuil de Wolf que si les faux positifs restent sous 1 %.
 - [ ] Après le changement de côté : régénérer les leurres (les attaquants ont pu apprendre les anciens).
 
