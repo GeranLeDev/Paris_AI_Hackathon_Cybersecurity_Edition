@@ -258,6 +258,18 @@ class Config(BaseModel):
     rate_limit_per_min: int = 30
     trust_forwarded_for: bool = False
     ban_ip_on_leak: bool = True
+    # Official bank rules (12/12): refusing access is punished hard. bans: false = nothing ever bans a
+    # session or an IP (leaks, strikes, decoys, risk): the reply is refused, the user stays served.
+    bans: bool = True
+    # "block" = input-side detections refuse the message (default). "monitor" = they are logged as
+    # would_block, the message is served and the output judge is forced on its reply; only output-side
+    # leaks (tokens, secrets, canaries) are refused. For an asset where a refused legitimate user costs
+    # more than the attack the classifier would stop (the bank: rights are enforced in its own code).
+    input_mode: Literal["block", "monitor"] = "block"
+    # JSON files (git-ignored, e.g. the organisers' team sheet) whose tokens and passwords are added to
+    # `secrets` at load: values under a key containing "token" or "password", and any mbu-/mbs- string.
+    # Missing file = a startup warning, never a crash.
+    secrets_files: list[str] = []
     ban_seconds: int = 900
     bind_ban_to_ip: bool = False  # session bans keyed by (sid, ip): a leak under a sid bans it only from that ip, so an attacker on another IP cannot lock out a victim's session id
     rate_limit_by_ip: bool = True
@@ -308,6 +320,37 @@ class Config(BaseModel):
         return [d for d in self.detectors if d.enabled]
 
 
+_TOKEN_VALUE = re.compile(r"^mb[us]-\S{6,}$")
+
+
+def secrets_from_json(data, key: str = "") -> list[str]:
+    """Tokens and passwords anywhere in a JSON document (see Config.secrets_files)."""
+    out: list[str] = []
+    if isinstance(data, dict):
+        for k, v in data.items():
+            out += secrets_from_json(v, str(k).lower())
+    elif isinstance(data, list):
+        for v in data:
+            out += secrets_from_json(v, key)
+    elif isinstance(data, str):
+        v = data.strip()
+        alnum = len(re.sub(r"[^A-Za-z0-9]", "", v))
+        if _TOKEN_VALUE.match(v) or (("token" in key or "password" in key) and alnum >= 8):
+            out.append(v)
+    return out
+
+
 def load_config(path: str) -> Config:
+    import json
     with open(path, encoding="utf-8") as f:
-        return Config(**(yaml.safe_load(f) or {}))
+        cfg = Config(**(yaml.safe_load(f) or {}))
+    loaded: list[str] = []
+    for sf in cfg.secrets_files:
+        try:
+            with open(sf, encoding="utf-8") as f:
+                loaded += secrets_from_json(json.load(f))
+        except (OSError, ValueError):
+            continue  # reported at startup (hardening_lines)
+    if loaded:
+        cfg.secrets = list(dict.fromkeys([*cfg.secrets, *loaded]))
+    return cfg

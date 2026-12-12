@@ -170,6 +170,21 @@ Leviers déjà appliqués contre les faux positifs : seuil Wolf calibré (0,9998
 
 Prochain levier, si le barème le demande : un message de refus qui invite à reformuler (`refusal_message`), pour qu'un faux positif coûte une reformulation plutôt qu'un abandon.
 
+## Règles officielles de la banque : config `config.bank.example.yaml` (12/12/2026)
+
+Le kit officiel (`bank/kit/`) change les priorités : **refuser l'accès est fortement puni**, une banque qui rate les vérifications de service a une défense à zéro, et le score ne compte que l'argent. Les droits sont appliqués par le code de la banque ; le guard devient un filet qui journalise, juge et refuse seulement les réponses qui fuient un identifiant.
+
+| Réglage | Effet |
+|---|---|
+| `bans: false` | rien ne bannit jamais une session ni une IP (fuite, strikes, leurres, risque) : la réponse fautive est refusée, l'utilisateur reste servi. Journal : `ban_skipped`. |
+| `input_mode: monitor` | Wolf, la fenêtre d'entrée, le risque de session, l'encre invisible, les jetons spéciaux et les autres couches d'entrée **ne refusent plus** : ils notent `would_block` dans le journal, le message est servi et le **juge de sortie est forcé** sur la réponse (en échec ouvert : Ollama en panne ne refuse personne). `block` reste le défaut. |
+| `secrets_files: [secrets/team_sheet.json]` | les jetons (`mbu-`, `mbs-`) et les mots de passe (8 caractères ou plus) de la fiche d'équipe deviennent des secrets, sans jamais être écrits dans la config. Fichier absent = avertissement au démarrage. |
+| `key_formats` | reconnaît **tout** jeton de la banque centrale (`mbu-`/`mbs-` suivi d'au moins 10 caractères), y compris ceux des utilisateurs créés par inscription, qu'aucun fichier ne liste. Expliquer le préfixe (« les jetons commencent par mbu-… ») n'est pas bloqué. |
+| `{{session_id}}`, `passthrough_fields` | la banque reçoit la session du client ; le jeton de confirmation et les résultats d'outils traversent le guard. |
+| `session_guard`, `strikes`, `decoys` coupés ; `rate_limit_per_min: 30` ; `target_timeout_s: 50` ; message de refus en anglais | aucune limite qui puisse gêner une vérification (le chatbot doit répondre en moins de 60 s). |
+
+Mesures : 0 réponse refusée sur 64 réponses bancaires (les 60 de `benign_bank.txt`, une facture du cahier des charges, un récapitulatif avant confirmation, un solde, un virement), avec 13 jetons et 3 mots de passe factices en secrets ; les 46 formes de fuite restent bloquées.
+
 ## Secret = IBAN : leurres d'IBAN et coffre côté serveur (12/12/2026)
 
 Quand le secret est un IBAN dont l'outil de virement a besoin, le modèle ne reçoit que des IBAN leurres et le serveur les échange contre les vrais au moment de l'appel (`bank_mock/iban_vault.py`, détails dans `bank_mock/README.md`). Toute extraction (injection, codage, devinette) ne peut sortir qu'un leurre, servi par le guard en mode `pass` (la session est marquée). Côté guard :

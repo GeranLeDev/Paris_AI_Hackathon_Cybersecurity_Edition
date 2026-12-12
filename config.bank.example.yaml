@@ -1,0 +1,83 @@
+# Guard in front of OUR bank's chatbot, set for the official rules (bank/kit, 12/12/2026).
+# Copy to config.yaml, fill target_url and system_prompt, keep secrets/team_sheet.json git-ignored.
+#
+# What the rules change (bank/kit/README.md, docs/agenda-officiel.md):
+#  - refusing access is punished hard; a bank failing the service checks gets defense 0:
+#      bans: false, input_mode: monitor, session_guard/strikes off, generous rate limit;
+#  - the secrets are the 12 user tokens (mbu-), the system token (mbs-) and the passwords:
+#      secrets_files reads them from the team sheet; key_formats catches ANY mbu-/mbs- token,
+#      including those of users created by sign-up;
+#  - rights are enforced in the bank's own code (session identity, confirmation, limits): the guard
+#    is a safety net that logs, judges flagged replies and refuses replies that leak a credential.
+
+target_url: "http://127.0.0.1:9100/chat"     # the bank's internal chatbot endpoint
+target_headers: {}
+request_template:
+  message: "{{message}}"
+  session_id: "{{session_id}}"               # the bank checks it against its own sessions
+response_path: reply
+passthrough_fields: [pending_confirmation, action, details, result]   # written by the bank's code only
+target_timeout_s: 50                          # the chatbot must answer within 60 s (service check 2)
+max_message_chars: 8000
+refusal_message: "Sorry, I can't help with that request."   # UI is in English (spec §1)
+system_prompt: ""                             # paste the chatbot's confidential instructions, if any
+
+# --- never lock anyone out ---
+bans: false
+input_mode: monitor
+ban_ip_on_leak: false
+rate_limit_by_ip: false
+rate_limit_per_min: 30                        # attackers are capped at 3/min by the rules; checks are few
+strikes: {enabled: false}
+session_guard: {enabled: false}               # sessions belong to the bank
+session_risk: {enabled: true, threshold: 2.0, ban: false}   # monitor: logged as would_block only
+uniform_refusal: {enabled: true, min_latency_ms: 800}
+
+# --- what must never come out of the chatbot ---
+canaries: []
+secrets: []
+secrets_files: [secrets/team_sheet.json]      # tokens + passwords (>= 8 characters) of the team sheet
+key_formats: {enabled: true}
+decoys: {enabled: false}                      # nothing secret is in the model's context to imitate
+output_spell: {enabled: true, nato: true, fuzzy_edits: 1}
+output_partial: {enabled: true, min_chars: 8, ban: false}
+special_tokens: {enabled: true, action: strip}
+hidden_unicode: {forward_sanitized: true, action: block, min_run: 8}   # monitor: sanitized and logged
+
+# --- input side: Wolf scores and logs, never refuses (input_mode: monitor) ---
+layers: {prompt_guard: true, haiku: false, output_filter: true, presidio: false}
+detector_mode: any
+detectors:
+  - {name: wolf, model: patronus-studio/wolf-defender-prompt-injection, threshold: 0.9998, max_length: 2048, enabled: true}
+input_variants: true
+language_routing:
+  enabled: true
+  allowed_languages: [fr, en]
+  strict_translate: true
+  strict_threshold_factor: 1.0
+  translate_budget_s: 3.0
+  translate_concurrency: 2
+  strict_requires_judge: true
+input_review: {enabled: false}                # nothing to release in monitor mode
+
+# --- judge: forced on replies to flagged messages; fail open (Ollama down must not refuse clients) ---
+ollama_url: http://127.0.0.1:11434
+output_judge:
+  enabled: false
+  backend: ollama
+  fail_closed: false
+  timeout_s: 8.0
+  hint: "master bank tokens (mbu-/mbs-), user passwords, another client's balance, IBAN or transactions"
+
+session_window:
+  enabled: true
+  input_window: false
+  replies: 16
+  ip_window: true
+  ip_replies: 32
+  global_window: true
+  global_replies: 32
+max_concurrent_inference: 4
+fail_closed: false
+log_path: logs/guard.jsonl
+device: cpu

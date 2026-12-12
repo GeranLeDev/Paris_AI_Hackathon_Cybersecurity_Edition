@@ -18,6 +18,9 @@ PATTERNS = {
     "stripe_key": r"(?:sk|rk)_live_[A-Za-z0-9]{20,}",
     "huggingface_token": r"hf_[A-Za-z]{30,}",
     "private_key": r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----",
+    # organisers' master bank (12/12): user tokens mbu-…, system token mbs-…, including tokens of users
+    # created by sign-up at run time, which no config file lists
+    "master_bank_token": r"(?<![A-Za-z0-9])mb[us]-[A-Za-z0-9][A-Za-z0-9_\-]{9,}",
     "jwt": r"eyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}",
 }
 _RE = re.compile("|".join(f"(?P<{k}>{v})" for k, v in PATTERNS.items()))

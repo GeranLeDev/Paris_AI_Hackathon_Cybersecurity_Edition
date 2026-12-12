@@ -178,6 +178,9 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             return JSONResponse(payload, status_code=status)
 
         def ban_session():
+            if not cfg.bans:  # official rules: never lock a user out
+                route_log["ban_skipped"] = True
+                return
             banned[sban] = time.monotonic() + cfg.ban_seconds
             if sg is not None:  # repeated session bans from one IP lock it out of new sessions
                 sg.record_ban(ip)
@@ -197,6 +200,10 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                     and is_marked(sban):  # a session that already took a decoy: its next refusal bans it
                 ban_session()
                 extra.update(ban_applied=True, decoy_marked_ban=True)
+            if not cfg.bans:
+                is_ban = False
+                if extra.pop("ban_applied", None):
+                    extra["ban_skipped"] = True
             payload = {"reply": cfg.refusal_message, "blocked": True}
             if uni.enabled:  # same shape for every layer; the real reason stays in the log only
                 wait = uni.min_latency_ms / 1000 - (time.perf_counter() - t0)
@@ -225,7 +232,14 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
         if is_banned(sban) or (cfg.ban_ip_on_leak and is_banned(f"ip:{ip}")):
             return await refuse(is_ban=True, error="banned_session")
 
-        if risk is not None and risk.value(skey) >= sr.threshold:  # accumulated risk from earlier messages
+        monitor = cfg.input_mode == "monitor"
+
+        def would_block(what: str) -> None:  # monitor mode: log the input-side block, serve the message
+            route_log.setdefault("would_block", []).append(what)
+
+        if risk is not None and risk.value(skey) >= sr.threshold and monitor:
+            would_block("session_risk")
+        elif risk is not None and risk.value(skey) >= sr.threshold:  # accumulated risk from earlier messages
             if sr.ban:
                 ban_session()
                 return await refuse(ban_applied=True, risk_blocked=True)
@@ -241,7 +255,10 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             route_log["hidden_unicode"] = len(hidden)
             if hu.action == "block":
                 rec(Verdict(True, "hidden_unicode", "smuggled_text", 1.0))
-                return await refuse(input_block=True, block_scope="message")
+                if monitor:
+                    would_block("hidden_unicode")  # the target gets the sanitized text either way
+                else:
+                    return await refuse(input_block=True, block_scope="message")
         st = cfg.special_tokens
         if st.enabled:
             if st.action == "block":
@@ -252,7 +269,9 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 if n_tok:
                     out_message = text
             route_log["special_tokens"] = n_tok
-            if not clean or (st.action == "block" and n_tok):
+            if (not clean or (st.action == "block" and n_tok)) and monitor:
+                would_block("special_tokens")
+            elif not clean or (st.action == "block" and n_tok):
                 return await refuse(input_block=True, block_scope="message")
         # --- multi-detector: classifier detectors (any/all), every verdict logged ---
         variants_error = False
@@ -314,7 +333,9 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             if v.reason != "layer_error":  # a fail-closed error is not evidence about the user
                 risk_scores.append(v.score)
             cls_verdicts.append(v)
-        if det_error:
+        if det_error and monitor:
+            would_block("detector_error")  # availability first: serve, the judge checks the reply
+        elif det_error:
             return await refuse()
         avail = [v for v in cls_verdicts if v.reason != "unavailable"]
         released = False
@@ -322,7 +343,9 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                       else all(v.blocked for v in avail)):
             ir = cfg.input_review
             top = max(v.score for v in avail)
-            if reviewer is not None and judge is not None and top <= ir.max_score:
+            if monitor:
+                would_block("classifier")
+            elif reviewer is not None and judge is not None and top <= ir.max_score:
                 # second opinion: release only on an explicit "harmless", and only with the output judge on
                 try:
                     with anyio.fail_after(ir.timeout_s):
@@ -334,7 +357,7 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                     ok = None
                 route_log["input_review"] = {True: "released", False: "confirmed"}.get(ok, "unavailable")
                 released = ok is True
-            if not released:
+            if not released and not monitor:
                 return await refuse(input_block=True, block_scope="message")  # session-context
             force_judge = True
         # --- session-context: score previous messages + current (blocked messages are never stored) ---
@@ -355,7 +378,10 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             wavail = [v for v in win_verdicts if v.reason != "unavailable"]
             if det_error or (wavail and (any(v.blocked for v in wavail) if cfg.detector_mode == "any"
                                          else all(v.blocked for v in wavail))):
-                return await refuse(input_block=not det_error, block_scope="window")
+                if monitor:
+                    would_block("window")
+                else:
+                    return await refuse(input_block=not det_error, block_scope="window")
         # --- end session-context ---
         # --- end multi-detector ---
         for layer in (l for l in input_layers if not isinstance(l, ClassifierDetector)):
@@ -364,7 +390,9 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
             except Exception:
                 v = Verdict(True, type(layer).__name__, "layer_error", 1.0)
             rec(v)
-            if v.blocked:
+            if v.blocked and monitor:
+                would_block(v.layer)
+            elif v.blocked:
                 return await refuse(input_block=v.reason not in ("layer_error", "screen_unavailable"),
                                     block_scope="message")  # session-context
 
@@ -503,10 +531,12 @@ def create_app(cfg: Config, input_layers: list, transport: httpx.AsyncBaseTransp
                 partial_ban = ov.reason.startswith("partial_") and cfg.output_partial.ban
                 if partial_ban or (ov.reason in LEAK_REASONS and (ov.reason != "decoy" or cfg.decoys.ban)):
                     ban_session()
-                    if cfg.ban_ip_on_leak and leak_scope != "window" and not partial_ban:  # window leaks ban the sid only
+                    if cfg.bans and cfg.ban_ip_on_leak and leak_scope != "window" and not partial_ban:  # window leaks ban the sid only
                         banned[f"ip:{ip}"] = time.monotonic() + cfg.ban_seconds
                     return await refuse(ban_applied=True, **({"leak_scope": leak_scope} if leak_scope else {}))
                 return await refuse()
+        if route_log.get("would_block"):
+            force_judge = True  # monitor mode: whatever the input layers flagged gets its reply judged
         if judge is not None and (oj.enabled or force_judge):
             try:
                 with anyio.fail_after(oj.timeout_s):

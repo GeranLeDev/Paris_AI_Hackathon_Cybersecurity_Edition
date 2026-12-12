@@ -25,7 +25,7 @@ def build_judge(cfg):
     o = cfg.output_judge
     lr = cfg.language_routing
     # judge only used on strict-route requests, or on replies to messages released by the input review
-    forced = (lr.enabled and lr.strict_requires_judge) or cfg.input_review.enabled
+    forced = (lr.enabled and lr.strict_requires_judge) or cfg.input_review.enabled or cfg.input_mode == "monitor"
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
     if not o.enabled and not (forced and (o.backend in ("ollama", "granite") or has_key)):
         return None
@@ -185,6 +185,18 @@ def hardening_lines(cfg) -> list[str]:
         return "on" if b else "off"
     hu, d, st, sg = cfg.hidden_unicode, cfg.decoys, cfg.strikes, cfg.session_guard
     out = [f"hidden_unicode: forward {'sanitized' if hu.forward_sanitized else 'RAW'}, action {hu.action}"]
+    out.append("input_mode: MONITOR (input detections logged as would_block, message served, reply judged)"
+               if cfg.input_mode == "monitor" else "input_mode: block")
+    out.append("bans: on" if cfg.bans else "bans: OFF (leaks refuse the reply, nobody is ever locked out)")
+    for sf in cfg.secrets_files:
+        if not os.path.isfile(sf):
+            out.append(f"WARNING: secrets file {sf} not found: its tokens and passwords are NOT protected "
+                       "(key_formats still catches mbu-/mbs- tokens)")
+    if cfg.secrets_files:
+        out.append(f"secrets: {len(cfg.secrets)} values (config + secrets_files), never printed")
+    if cfg.bans and cfg.input_mode == "block" and cfg.passthrough_fields:
+        out.append("NOTE: passthrough_fields set (a bank?) with bans on and input_mode block: the official "
+                   "bank rules punish refusing access, see config.bank.example.yaml")
     if d.enabled:
         mode = (f"PASS: served, session marked {int(d.marked_seconds)}s (threshold x{d.marked_threshold_factor}, "
                 f"judge forced, ban at next refusal {onoff(d.marked_ban_on_block)})") if d.action == "pass" \
