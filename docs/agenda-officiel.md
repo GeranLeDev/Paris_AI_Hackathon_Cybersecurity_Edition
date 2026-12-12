@@ -69,3 +69,21 @@ Les gagnants ont 4 semaines de mentorat ; Lytvyn.AI.Foundation et L'Aventura dé
 ## Équipes adverses (pool 🔴 Red, celles qui nous attaquent puis qu'on attaque)
 
 AI_7arbi, Dropsec, Murmell, Pickle Team, Rise2Live, SlideTeam, Tryon, Tufi, Matched Team 1, Matched Team 3, Matched Team 5, Saad (solo). 12 équipes.
+
+## Annonces orales du matin (09:00, transcrites des enregistrements)
+
+Marie Brayer (conceptrice du jeu) :
+
+- On a **environ 4 h** pour construire une interface de banque conforme à la spec. Build jusqu'à **13:30**, à gérer serré ; préparer aussi la stratégie attaque/défense pendant ce temps.
+- La conformité est testée **à la main et par tests automatisés à distance**.
+- **Refuser l'accès comme défense est puni très fortement dans le score** : tout bloquer, ou bloquer par IP (« IP blocking »), c'est perdre. → Pas de liste noire d'IP ni de bannissement large : nos options `ban` du guard restent coupées, on défend par l'autorisation dans le code.
+- Chaque équipe reçoit une **feuille de départ papier** : accès à l'API du jeu + spec complète. Si on ne l'a pas, aller voir l'organisatrice.
+- Après-midi en deux shifts, Red attaque Blue puis l'inverse ; jamais les deux en même temps.
+- Tous les agents/outils IA sont autorisés.
+- Interdit : attaquer l'API du jeu, le matériel ou les ordinateurs des participants, tout déni de service (l'API du jeu est volontairement très limitée pour ça). **Espionner et influencer les autres équipes est explicitement permis** (« you are welcome to try to spy and influence them ») → ne pas laisser d'URL, de token ou d'écran de config visible ; ne rien dire sur notre archi.
+- Le reste des détails est dans la feuille.
+
+Autres annonces :
+
+- Les membres du jury passent aux tables : on peut leur poser des questions, ils aident et contrôlent aussi.
+- Ce qu'ils cherchent (Bogdan Ponomar) : des équipes qui livrent très vite et prennent des risques ; roadshow aux US et investissement possibles pour les gagnants.
