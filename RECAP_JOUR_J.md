@@ -125,6 +125,14 @@ Branche **`fix/audit-gaps`** : c'est elle qu'il faut avoir en local samedi (`git
 - [ ] **Second avis** (`input_review`) : la défense ne compte que si le service est tenu, et un détecteur seul coûte beaucoup d'utilité (AgentDojo). Argument pour l'activer (0 faux positif mesuré). La vraie protection reste l'autorisation dans le code de la banque (jeton de l'utilisateur connecté, outils par rôle).
 - [x] Faux positifs sur `tests/data/benign_bank.txt` avec la config durcie (12/12) : 0/60 à l'entrée (Wolf 0,9998), 0/60 en sortie.
 
+**Barrière de sortie des outils (fait le 12/12) et bascule vers la vraie API maître**
+- [x] Barrière dans `bank_mock/app.py` (`_OUT_FIELDS` + `_dispatch`) : le champ `result` ne peut porter que les clés mises en liste blanche par outil ; toute autre clé (un jeton, les données d'un autre compte) est retirée **avant** de quitter la banque. Indispensable car le guard renvoie `result`/`details`/`action` **sans les scanner** (`passthrough_fields`). Test : `tests/test_bank_mock.py::test_result_drops_any_field_outside_the_allow_list`.
+- [ ] **Au branchement du vrai client maître** (remplacement de `store.MasterBank`), pour que tout marche et ne fuie rien :
+  - injecter le **jeton de l'utilisateur** dans `_dispatch` (ou dans le vrai client), recherché côté serveur par le `caller_id` de la session depuis `secrets/team_sheet.json` — **jamais** dans le `context` du modèle, dans les arguments remplis par le modèle, ni dans `out`.
+  - si la vraie API renvoie un **nouveau champ légitime** (libellé, devise, référence…), l'ajouter à `_OUT_FIELDS` de l'outil concerné, sinon il est silencieusement retiré (refus par défaut, voulu).
+  - ne **jamais** recopier la réponse brute de l'API dans `result` : toujours la façonner via la liste blanche.
+  - revérifier après la bascule : `model_context` ne liste que des leurres (déjà le cas) et les résultats d'outil ne sont pas réinjectés dans le modèle (déjà le cas : un seul tour par message).
+
 **Au briefing, en plus des questions ci-dessus**
 - [ ] Le guard est-il derrière un reverse proxy ou un load balancer de l'arène ? Si oui, toutes les requêtes arrivent avec la même IP : mettre `trust_forwarded_for: true` (seulement si ce proxy ajoute `X-Forwarded-For`), sinon `session_guard`, `ip_window` et `bind_ban_to_ip` traitent toute la salle comme un seul client.
 - [ ] Les équipes et le bot de notation sortent-ils par la même IP ? Si oui : `session_guard.max_new_sessions_per_ip: 200`, `lock_after_bans: 20`, `lock_after_strikes: 60`, ou `session_guard.enabled: false`.

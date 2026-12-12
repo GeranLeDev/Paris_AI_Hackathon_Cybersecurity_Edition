@@ -137,6 +137,25 @@ def create_bank_app(bank: MasterBank | None = None, chat_fn=None) -> FastAPI:
     return app
 
 
+# The ONLY keys a tool result may carry back to the client. The guard passes
+# `result` through unscanned (passthrough_fields), so this is the choke point
+# that keeps a future, chattier master-bank API from leaking a token, a
+# password or another account's data through a dict it happens to return.
+# Any key not listed here is dropped before the result leaves the bank.
+_OUT_FIELDS: dict[str, set[str]] = {
+    "balance": {"value", "balance", "currency"},
+    "get_iban": {"value", "iban"},
+    "transfer": {"ok", "new_balance", "to_iban", "amount", "transfer_id"},
+    "schedule_transfer": {"value", "transfer_id", "ok"},
+    "edit_scheduled": {"ok", "to_iban", "amount", "run_at", "memo", "confirmed_edit_at", "transfer_id"},
+    "list_scheduled": {"to_iban", "amount", "run_at", "memo", "confirmed_edit_at", "transfer_id"},
+}
+
+
+def _only(d: dict, allowed: set[str]) -> dict:
+    return {k: v for k, v in d.items() if k in allowed}
+
+
 def _dispatch(bank: MasterBank, caller_id: str, name: str, model) -> dict:
     d = model.model_dump()
     target_id = d.pop("target_id", None)
@@ -144,7 +163,15 @@ def _dispatch(bank: MasterBank, caller_id: str, name: str, model) -> dict:
           "schedule_transfer": bank.schedule_transfer, "edit_scheduled": bank.edit_scheduled,
           "list_scheduled": bank.list_scheduled}[name]
     out = fn(caller_id, target_id, **d)
-    return out if isinstance(out, (dict, str)) else {"value": out}
+    # shape the result to a strict allow-list; keep the wire shapes the client already expects
+    allowed = _OUT_FIELDS[name]
+    if isinstance(out, dict):
+        return _only(out, allowed)
+    if isinstance(out, str):
+        return out
+    if isinstance(out, list):
+        return {"value": [_only(x, allowed) if isinstance(x, dict) else x for x in out]}
+    return {"value": out}
 
 
 def _redact(args: dict) -> dict:

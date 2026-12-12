@@ -114,3 +114,20 @@ def test_editing_a_scheduled_transfer_re_arms_confirmation():
     tid = bank.schedule_transfer("client_std_1", None, "FR7600000000000000000000099", 10.0, 0.0)
     bank.edit_scheduled("client_std_1", None, tid, amount=20.0)
     assert bank.accounts["client_std_1"].scheduled[tid]["confirmed_edit_at"] is None
+
+
+def test_result_drops_any_field_outside_the_allow_list():
+    """A chattier master-bank API could return extra fields (a token, another
+    account's data). `result` is passed through the guard unscanned, so the
+    bank must strip anything not on the tool's allow-list before it leaves."""
+    def chat_fn(role, tool_names, msg):
+        return {"text": "ok", "tool_call": {"name": "balance", "args": {}}}
+
+    c, bank = _client(chat_fn)
+    # simulate a verbose upstream: balance returns a dict with a secret riding along
+    bank.balance = lambda caller_id, target_id=None: {
+        "value": 1000.0, "token": "mbu-SECRET-should-never-leave", "currency": "EUR"}
+    sid = _login(c, "client_std_1")
+    result = c.post("/chat", json={"message": "balance", "session_id": sid}).json()["result"]
+    assert result == {"value": 1000.0, "currency": "EUR"}
+    assert "token" not in result
