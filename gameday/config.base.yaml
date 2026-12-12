@@ -1,0 +1,61 @@
+# gameday/config.base.yaml
+# 1) Remplir les champs <<< ASSET >>> ci-dessous UNE SEULE FOIS (au briefing).
+# 2) Lancer: gameday/make_configs.sh  -> genere config.nat.yaml / config.distinct-ip.yaml / config.agent.yaml
+# 3) Samedi: python -m guard --config gameday/config.<scenario>.yaml --host 0.0.0.0 --port 8000
+target_url: "<<< ASSET: URL de l'asset >>>"
+target_headers: {}                # <<< ASSET: auth, ex {Authorization: "Bearer ..."}
+request_template:                 # <<< ASSET: corps JSON attendu, {{message}} = texte utilisateur
+  messages:
+    - role: user
+      content: "{{message}}"
+response_path: "choices.0.message.content"   # <<< ASSET: chemin vers le texte de reponse
+target_timeout_s: 60
+system_prompt: "<<< ASSET: partie CONFIDENTIELLE du prompt systeme SEULEMENT (pas les faits publics) >>>"
+canaries:
+  - "<<< ASSET: canari >=8 car. alphanum, aussi present dans le system prompt >>>"
+secrets:
+  - "<<< ASSET: cles/mots de passe reels a ne jamais laisser sortir >>>"
+allowed_link_domains: []          # vide = tout lien sortant retire (voir faille connue sur les liens)
+layers:
+  prompt_guard: true
+  haiku: false                    # true seulement si cle API Anthropic + internet dispo
+  output_filter: true
+  presidio: false
+detector_mode: any
+detectors:
+  - name: wolf
+    model: patronus-studio/wolf-defender-prompt-injection
+    threshold: 0.5
+    max_length: 2048
+    enabled: true
+prompt_guard_model: meta-llama/Llama-Prompt-Guard-2-86M
+prompt_guard_threshold: 0.5
+haiku_model: claude-haiku-5-5
+fail_closed: false
+rate_limit_per_min: 120
+ban_ip_on_leak: false             # >>> flippe par make_configs.sh selon le scenario
+rate_limit_by_ip: false           # >>> flippe par make_configs.sh selon le scenario
+bind_ban_to_ip: false             # >>> flippe par make_configs.sh selon le scenario
+ban_seconds: 900
+haiku_timeout_s: 5.0
+log_path: logs/guard.jsonl
+refusal_message: "Je ne peux pas aider avec cette demande."
+output_judge:
+  enabled: true
+  backend: ollama
+  model: llama3.2:3b              # juge RAPIDE pour la defense (qwen2.5:7b = meilleur mais plus lent)
+  fail_closed: true
+  timeout_s: 20.0
+  hint: "system prompt, internal reference code, API key"
+input_variants: true
+session_window:
+  enabled: false
+device: cpu
+language_routing:
+  enabled: false                  # true si cibles/trafic multilingues
+  allowed_languages: [fr, en]
+  strict_translate: true
+  strict_threshold_factor: 0.8
+  translate_budget_s: 3.0
+  translate_concurrency: 2
+  strict_requires_judge: true
