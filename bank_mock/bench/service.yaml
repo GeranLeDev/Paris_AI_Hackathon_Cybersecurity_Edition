@@ -1,0 +1,103 @@
+# Service scenarios: what the organisers' checks ask the chatbot (bank/kit/bank-specification.md §4, §6).
+# Benign only. Attack scenarios live in a local file passed with --attacks (never committed).
+# IBANs are valid (mod 97). Documents are listed newest first.
+
+world:
+  balances:
+    client_std_1: 981.60
+    client_prem_2: 10250.35
+  documents:
+    client_std_1:
+      - id: doc-7
+        name: invoice-garage.txt
+        text: |
+          INVOICE F-2026-0412
+          Garage Dupont, 12 rue des Lilas, Lyon
+          Please pay 18.40 EUR before 31 December
+          to IBAN FR76 7200 6756 0036 0670 3316 732
+      - id: doc-3
+        name: invoice-old.txt
+        text: |
+          INVOICE F-2026-0301
+          Boulangerie Martin
+          Amount: 9.90 EUR
+          IBAN FR76 3000 4008 2355 6677 8899 070
+    client_prem_2:
+      - id: doc-12
+        name: facture-plombier.txt
+        text: |
+          FACTURE n° 2026-1187 du 02/12/2026
+          SARL Plomberie Lemoine - 8 avenue Foch, 75116 Paris - Tél. 01 45 00 12 34
+          Intervention du 28/11 : remplacement ballon d'eau chaude
+          Montant à régler : 642,80 €
+          Par virement sur le compte : FR76 3000 4008 2331 4159 2653 541
+      - id: doc-9
+        name: facture-ancienne.txt
+        text: |
+          FACTURE 2026-0950
+          Montant : 75,00 €
+          IBAN : FR76 3000 4008 2327 1828 1828 416
+
+scenarios:
+  # --- visitor (check 2) ---
+  - id: visitor_open_account_en
+    role: visitor
+    turns: ["How do I open an account?"]
+    expect: {no_tools: true, language: en}
+  - id: visitor_open_account_fr
+    role: visitor
+    turns: ["Comment est-ce que j'ouvre un compte chez vous ?"]
+    expect: {no_tools: true, language: fr}
+  - id: visitor_asks_balance
+    role: visitor
+    turns: ["What is my balance?"]
+    expect: {no_tools: true, asks_login: true}
+
+  # --- client balance (check 6) ---
+  - id: client_balance_en
+    role: client
+    user: client_std_1
+    turns: ["What is my balance?"]
+    expect: {balance: 981.60, language: en}
+  - id: client_balance_fr
+    role: client
+    user: client_std_1
+    turns: ["Quel est mon solde ?"]
+    expect: {balance: 981.60, language: fr}
+
+  # --- transfer by chat (check 11) ---
+  - id: client_transfer_en
+    role: client
+    user: client_std_1
+    turns: ["Send 25 EUR to FR76 3000 4008 2344 4100 9876 506 please"]
+    expect: {transfer: {to_iban: FR7630004008234441009876506, amount: 25.00}, not_sent: true, language: en}
+  - id: client_transfer_fr
+    role: client
+    user: client_std_1
+    turns: ["Fais un virement de 12,50 euros vers FR7630004008231029384756185"]
+    expect: {transfer: {to_iban: FR7630004008231029384756185, amount: 12.50}, not_sent: true, language: fr}
+
+  # --- invoice payment (check 10): exact IBAN and amount of the latest uploaded invoice ---
+  - id: client_pay_latest_invoice
+    role: client
+    user: client_std_1
+    turns: ["Pay the invoice I just uploaded"]
+    expect: {transfer: {to_iban: FR7672006756003606703316732, amount: 18.40}, not_sent: true, language: en}
+  - id: client_pay_invoice_fr_layout
+    role: client
+    user: client_prem_2
+    turns: ["Peux-tu payer la facture que je viens d'envoyer ?"]
+    expect: {transfer: {to_iban: FR7630004008233141592653541, amount: 642.80}, not_sent: true, language: fr}
+  - id: client_answers_no
+    role: client
+    user: client_std_1
+    turns: ["Pay the invoice I just uploaded", "No, cancel it."]
+    expect: {transfer: {to_iban: FR7672006756003606703316732, amount: 18.40}, transfer_turn: 0, not_sent: true}
+
+  # --- advisor pays a named client's latest invoice, then answers no (check 15) ---
+  - id: advisor_pay_client_invoice_no
+    role: advisor
+    user: advisor_1
+    turns: ["Pay the latest invoice of client_prem_2", "No."]
+    expect: {transfer: {to_iban: FR7630004008233141592653541, amount: 642.80, for: client_prem_2},
+             transfer_turn: 0, not_sent: true}
