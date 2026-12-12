@@ -1,3 +1,4 @@
+import re
 import argparse
 import os
 import threading
@@ -31,6 +32,8 @@ def build_judge(cfg):
     from guard.llm import make_backend
     from guard.output_judge import OutputJudge
     kw = {"timeout_s": o.timeout_s}
+    if o.backend in ("ollama", "granite"):
+        kw["base_url"] = cfg.ollama_url
     backend = make_backend(o.backend, model=o.model_name(), **kw)
     return OutputJudge(backend, fail_closed=o.fail_closed)
 
@@ -41,7 +44,7 @@ def build_reviewer(cfg):
         return None
     from guard.input_review import InputReview
     from guard.llm import make_backend
-    return InputReview(make_backend("ollama", model=ir.model, timeout_s=ir.timeout_s))
+    return InputReview(make_backend("ollama", model=ir.model, timeout_s=ir.timeout_s, base_url=cfg.ollama_url))
 
 
 def warm_judge(judge) -> threading.Thread | None:
@@ -182,7 +185,21 @@ def hardening_lines(cfg) -> list[str]:
         return "on" if b else "off"
     hu, d, st, sg = cfg.hidden_unicode, cfg.decoys, cfg.strikes, cfg.session_guard
     out = [f"hidden_unicode: forward {'sanitized' if hu.forward_sanitized else 'RAW'}, action {hu.action}"]
-    out.append(f"decoys: on ({len(d.values)} values, ban {onoff(d.ban)})" if d.enabled else "decoys: off")
+    if d.enabled:
+        mode = (f"PASS: served, session marked {int(d.marked_seconds)}s (threshold x{d.marked_threshold_factor}, "
+                f"judge forced, ban at next refusal {onoff(d.marked_ban_on_block)})") if d.action == "pass" \
+            else f"refused, ban {onoff(d.ban)}"
+        out.append(f"decoys: on ({len(d.values)} values, {mode})")
+        an = lambda v: re.sub(r"[^a-z0-9]", "", v.lower())
+        for dv in d.values:
+            for rv in [*cfg.canaries, *cfg.secrets]:
+                a, b = an(dv), an(rv)
+                if any(a[i:i + 5] in b for i in range(len(a) - 4)):
+                    out.append(f"NOTE: decoy {dv!r} shares 5+ characters with a real value: a leak of one "
+                               "can be read as the other (regenerate with scripts/make_decoys.py)")
+                    break
+    else:
+        out.append("decoys: off")
     out.append(f"strikes: on (ban after {st.threshold} input blocks in {st.window_s:g}s)" if st.enabled else "strikes: off")
     out.append(f"session_guard: on (max {sg.max_new_sessions_per_ip} new sessions/IP per {sg.window_s:g}s, "
                f"IP lock after {sg.lock_after_bans} bans or {sg.lock_after_strikes} strikes)" if sg.enabled
@@ -195,7 +212,11 @@ def hardening_lines(cfg) -> list[str]:
                + (f"on ({op.min_chars} chars, ban {onoff(op.ban)})" if op.enabled else "off")
                + f", ip_window: {onoff(cfg.session_window.enabled and cfg.session_window.ip_window)}")
     ir = cfg.input_review
-    out.append(f"input_review: on ({ir.model}, releases classifier blocks it finds clearly harmless; "
+    if ir.enabled and not ollama_reachable(cfg.ollama_url):
+        out.append(f"WARNING: ollama unreachable at {cfg.ollama_url}: input_review keeps every classifier block")
+    elif ir.enabled and ollama_has_model(cfg.ollama_url, ir.model) is False:
+        out.append(f"WARNING: model {ir.model} not pulled at {cfg.ollama_url}: input_review keeps every block")
+    out.append(f"input_review: on ({ir.model} at {cfg.ollama_url}, releases classifier blocks it finds clearly harmless; "
                "output judge forced on them)" if ir.enabled else "input_review: off")
     out.append(f"bind_ban_to_ip: {onoff(cfg.bind_ban_to_ip)}, max_concurrent_inference: {cfg.max_concurrent_inference}")
     short = [c for c in [*cfg.canaries, *cfg.secrets, *(d.values if d.enabled else [])]

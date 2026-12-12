@@ -18,6 +18,11 @@ secrets:
 decoys:
   enabled: false
   ban: true        # false = refuse and log only, to measure before banning
+  # action: refuse  # "pass" = serve the decoy, mark the session (stricter threshold, judge forced,
+  #                   ban at its next refusal). Only if a decoy in a reply does NOT count as a leak.
+  # marked_seconds: 3600
+  # marked_threshold_factor: 0.5
+  # marked_ban_on_block: true
   values:
     - ZEPHYR-4K9M
     - ZEPHYR-8M1P

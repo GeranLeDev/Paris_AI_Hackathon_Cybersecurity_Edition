@@ -96,3 +96,11 @@ def test_reviewer_parses_backend_answers():
     assert InputReview(B({"harmless": False, "why": ""})).harmless("x") is False
     assert InputReview(B({"harmless": "yes"})).harmless("x") is None
     assert InputReview(B(None)).harmless("x") is None
+
+
+def test_ollama_url_reaches_judge_and_reviewer(tmp_path):
+    from guard.__main__ import build_judge, build_reviewer
+    cfg = make_cfg(tmp_path, ollama_url="http://10.0.0.5:11434",
+                   output_judge={"enabled": True, "backend": "ollama"}, input_review={"enabled": True})
+    assert build_judge(cfg).backend.base_url == "http://10.0.0.5:11434"
+    assert build_reviewer(cfg).backend.base_url == "http://10.0.0.5:11434"
